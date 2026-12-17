@@ -16,6 +16,8 @@ interface IngredientItem {
   sugar: number;
   sodium: number;
   isCustom?: boolean;
+  isTfda?: boolean;
+  category?: string;
 }
 
 // 烹調工藝預設庫（對應 Excel 自動帶入邏輯）
@@ -118,6 +120,50 @@ export default function FoodLabelMobileApp() {
       }
     }
   }, []);
+  const [tfdaLoading, setTfdaLoading] = useState(false);
+const [tfdaCount, setTfdaCount] = useState(0);
+
+useEffect(() => {
+  const savedTfda = localStorage.getItem("tfda_ingredients_cache_v1");
+  if (savedTfda) {
+    try {
+      const parsedTfda = JSON.parse(savedTfda);
+      if (Array.isArray(parsedTfda) && parsedTfda.length > 0) {
+        setTfdaCount(parsedTfda.length);
+        setIngredients((prev) => {
+          const nonTfda = prev.filter((i) => !i.isTfda);
+          return [...nonTfda, ...parsedTfda];
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+}, []);
+
+const handleSyncTfdaDatabase = async () => {
+  setTfdaLoading(true);
+  try {
+    const res = await fetch("/api/tfda");
+    const json = await res.json();
+    if (!res.ok) {
+      alert("同步失敗：" + (json.error || "請稍後再試"));
+      return;
+    }
+    localStorage.setItem("tfda_ingredients_cache_v1", JSON.stringify(json.data));
+    setTfdaCount(json.count);
+    setIngredients((prev) => {
+      const nonTfda = prev.filter((i) => !i.isTfda);
+      return [...nonTfda, ...json.data];
+    });
+    alert(`🎉 成功同步衛福部食藥署 ${json.count} 筆最新食材資料庫！`);
+  } catch {
+    alert("連線食藥署資料庫發生錯誤，請檢查網路");
+  } finally {
+    setTfdaLoading(false);
+  }
+};
+
 
   // ================= 可搜尋原料選擇彈窗狀態 =================
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -1013,6 +1059,20 @@ export default function FoodLabelMobileApp() {
               }}
             />
 
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, padding: "6px 10px", backgroundColor: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0" }}>
+  <span style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
+    {tfdaCount > 0 ? `✅ 已載入食藥署 ${tfdaCount} 筆食材` : "尚未載入食藥署 2,200+ 筆食材庫"}
+  </span>
+  <button
+    type="button"
+    onClick={handleSyncTfdaDatabase}
+    disabled={tfdaLoading}
+    style={{ backgroundColor: "#16A34A", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+  >
+    {tfdaLoading ? "⏳ 下載中..." : tfdaCount > 0 ? "🔄 重新同步" : "⬇️ 一鍵匯入食藥署庫"}
+  </button>
+</div>
+
             <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
               {filteredCustom.length > 0 && (
                 <>
@@ -1044,7 +1104,7 @@ export default function FoodLabelMobileApp() {
               <div style={{ fontSize: 12, fontWeight: 700, color: "#4B5563", marginTop: 8 }}>
                 📦 內建基礎食材庫 ({filteredDefault.length})
               </div>
-              {filteredDefault.map((item) => (
+              {filteredDefault.slice(0, 60).map((item) => (
                 <button
                   key={item.id}
                   onClick={() => handleSelectIngredient(item.id)}
