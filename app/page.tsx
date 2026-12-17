@@ -18,16 +18,33 @@ interface IngredientItem {
   isCustom?: boolean;
 }
 
+// 烹調工藝預設庫（對應 Excel 自動帶入邏輯）
+interface CookingMethodPreset {
+  id: string;
+  label: string;
+  defaultWaterLoss: number; // 失水率 (%)
+  defaultOilAbsorb: number; // 吸油率 (%)
+  defaultIsSolid: boolean;  // 預設是否計入固形物
+}
+
+const COOKING_METHODS: CookingMethodPreset[] = [
+  { id: "liquid_sauce", label: "湯汁/調味料 (不計固形物)", defaultWaterLoss: 0, defaultOilAbsorb: 0, defaultIsSolid: false },
+  { id: "stew_meat", label: "肉類炖煮 (失水25%)", defaultWaterLoss: 25, defaultOilAbsorb: 0, defaultIsSolid: true },
+  { id: "sear_meat", label: "肉類過油定型 (吸油3%/失水20%)", defaultWaterLoss: 20, defaultOilAbsorb: 3, defaultIsSolid: true },
+  { id: "stew_veg", label: "根莖蔬菜炖煮 (失水15%)", defaultWaterLoss: 15, defaultOilAbsorb: 0, defaultIsSolid: true },
+  { id: "fry_veg", label: "蔬菜過油 (吸油5%/失水15%)", defaultWaterLoss: 15, defaultOilAbsorb: 5, defaultIsSolid: true },
+  { id: "deep_fry", label: "裹粉油炸 (吸油12%/失水15%)", defaultWaterLoss: 15, defaultOilAbsorb: 12, defaultIsSolid: true },
+  { id: "raw_solid", label: "原味固體/無損耗 (0%)", defaultWaterLoss: 0, defaultOilAbsorb: 0, defaultIsSolid: true },
+];
+
 interface RecipeRow {
   uid: string;
   ingredientId: string;
   weight: number;
-}
-
-interface OilProcessRow {
-  uid: string;
-  targetRowUid: string; // 對應配方表中的哪一列原料
-  absorbRate: number;   // 吸油率 (%)
+  methodId: string;
+  waterLossRate: number; // 可微調失水率 (%)
+  oilAbsorbRate: number; // 可微調吸油率 (%)
+  isSolid: boolean;      // 是否計入固形物
 }
 
 interface PendingPhoto {
@@ -44,6 +61,7 @@ const DEFAULT_INGREDIENTS: IngredientItem[] = [
   { id: "soy_sauce", name: "純釀造醬油(預設)", expandedIngredients: "醬油(水、非基因改造黃豆、小麥、食鹽、砂糖)", allergens: ["大豆", "含麩質之穀物"], calories: 68, protein: 7.2, fat: 0, saturatedFat: 0, transFat: 0, carbohydrates: 9.8, sugar: 4.5, sodium: 5200 },
   { id: "rock_sugar", name: "冰糖", expandedIngredients: "冰糖", allergens: [], calories: 387, protein: 0, fat: 0, saturatedFat: 0, transFat: 0, carbohydrates: 99.8, sugar: 99.8, sodium: 0 },
   { id: "soy_oil", name: "大豆沙拉油", expandedIngredients: "大豆沙拉油", allergens: [], calories: 884, protein: 0, fat: 100, saturatedFat: 15.6, transFat: 0.5, carbohydrates: 0, sugar: 0, sodium: 0 },
+  { id: "lard", name: "精緻豬油", expandedIngredients: "豬油(台灣)", allergens: [], calories: 902, protein: 0, fat: 100, saturatedFat: 39.2, transFat: 0.2, carbohydrates: 0, sugar: 0, sodium: 0 },
   { id: "ginger", name: "老薑", expandedIngredients: "薑", allergens: [], calories: 38, protein: 1.3, fat: 0.3, saturatedFat: 0.1, transFat: 0, carbohydrates: 8.4, sugar: 1.2, sodium: 8 },
 ];
 
@@ -122,7 +140,6 @@ export default function FoodLabelMobileApp() {
     setPickingForRowUid(null);
   };
 
-  // 過濾與分組（AI 自訂庫置頂）
   const filteredCustom = ingredients.filter(
     (i) =>
       i.isCustom &&
@@ -161,12 +178,10 @@ export default function FoodLabelMobileApp() {
   const handleAddPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-
     if (pendingPhotos.length + files.length > 4) {
       alert("單項調味料最多支援 4 張照片合併辨識");
       return;
     }
-
     try {
       const newPhotos: PendingPhoto[] = [];
       for (const file of files) {
@@ -194,7 +209,6 @@ export default function FoodLabelMobileApp() {
       alert("請先拍攝或選取至少 1 張照片");
       return;
     }
-
     setScanning(true);
     setWarnings([]);
     setScanSuccessMsg("");
@@ -274,60 +288,92 @@ export default function FoodLabelMobileApp() {
 
   // ================= 分頁 2：調理包配方計算狀態 =================
   const [productTitle, setProductTitle] = useState("古早味紅燒牛腩調理包");
-  const [cookedWeight, setCookedWeight] = useState<number>(450);
-  const [showSolidWeight, setShowSolidWeight] = useState<boolean>(true); // 固形物重開關
-  const [solidWeight, setSolidWeight] = useState<number>(200);
+  const [cookingOilId, setCookingOilId] = useState<string>("soy_oil"); // 整鍋過油用油種類
+  const [potEvapLoss, setPotEvapLoss] = useState<number>(60); // 湯汁熬煮整鍋蒸發水分(g)
+  const [manualCookedWeight, setManualCookedWeight] = useState<number | null>(null); // 若有實際秤重可覆蓋
+  const [showSolidWeight, setShowSolidWeight] = useState<boolean>(true);
   const [servings, setServings] = useState<number>(1);
 
   const [rows, setRows] = useState<RecipeRow[]>([
-    { uid: "row_1", ingredientId: "water", weight: 240 },
-    { uid: "row_2", ingredientId: "beef_rib", weight: 180 },
-    { uid: "row_3", ingredientId: "radish", weight: 80 },
-    { uid: "row_4", ingredientId: "carrot", weight: 40 },
-    { uid: "row_5", ingredientId: "soy_sauce", weight: 35 },
-    { uid: "row_6", ingredientId: "rock_sugar", weight: 12 },
-    { uid: "row_7", ingredientId: "ginger", weight: 5 },
-  ]);
-
-  // 支援多項過油／油炸吸油設定
-  const [oilProcesses, setOilProcesses] = useState<OilProcessRow[]>([
-    { uid: "oil_1", targetRowUid: "row_2", absorbRate: 3 }, // 預設牛肋條過油 3%
+    { uid: "row_1", ingredientId: "water", weight: 240, methodId: "liquid_sauce", waterLossRate: 0, oilAbsorbRate: 0, isSolid: false },
+    { uid: "row_2", ingredientId: "beef_rib", weight: 180, methodId: "sear_meat", waterLossRate: 20, oilAbsorbRate: 3, isSolid: true },
+    { uid: "row_3", ingredientId: "radish", weight: 80, methodId: "stew_veg", waterLossRate: 15, oilAbsorbRate: 0, isSolid: true },
+    { uid: "row_4", ingredientId: "carrot", weight: 40, methodId: "stew_veg", waterLossRate: 15, oilAbsorbRate: 0, isSolid: true },
+    { uid: "row_5", ingredientId: "soy_sauce", weight: 35, methodId: "liquid_sauce", waterLossRate: 0, oilAbsorbRate: 0, isSolid: false },
+    { uid: "row_6", ingredientId: "rock_sugar", weight: 12, methodId: "liquid_sauce", waterLossRate: 0, oilAbsorbRate: 0, isSolid: false },
+    { uid: "row_7", ingredientId: "ginger", weight: 5, methodId: "liquid_sauce", waterLossRate: 0, oilAbsorbRate: 0, isSolid: false },
   ]);
 
   const addRow = () => {
     const firstItem = ingredients.find((i) => i.isCustom) || ingredients[0];
-    setRows([...rows, { uid: "row_" + Date.now(), ingredientId: firstItem.id, weight: 10 }]);
+    setRows([
+      ...rows,
+      {
+        uid: "row_" + Date.now(),
+        ingredientId: firstItem.id,
+        weight: 10,
+        methodId: "liquid_sauce",
+        waterLossRate: 0,
+        oilAbsorbRate: 0,
+        isSolid: false,
+      },
+    ]);
   };
 
   const removeRow = (uid: string) => {
     setRows(rows.filter((r) => r.uid !== uid));
-    setOilProcesses(oilProcesses.filter((op) => op.targetRowUid !== uid));
   };
 
-  const addOilProcess = () => {
-    if (rows.length === 0) return;
-    setOilProcesses([
-      ...oilProcesses,
-      { uid: "oil_" + Date.now(), targetRowUid: rows[0].uid, absorbRate: 5 },
-    ]);
+  // 當切換「烹調工藝」時，自動帶入失水率、吸油率與固形物設定（對應 Excel 公式）
+  const handleMethodChange = (rowUid: string, newMethodId: string) => {
+    const preset = COOKING_METHODS.find((m) => m.id === newMethodId);
+    if (!preset) return;
+    setRows((prev) =>
+      prev.map((r) =>
+        r.uid === rowUid
+          ? {
+              ...r,
+              methodId: newMethodId,
+              waterLossRate: preset.defaultWaterLoss,
+              oilAbsorbRate: preset.defaultOilAbsorb,
+              isSolid: preset.defaultIsSolid,
+            }
+          : r
+      )
+    );
   };
 
-  const removeOilProcess = (uid: string) => {
-    setOilProcesses(oilProcesses.filter((op) => op.uid !== uid));
-  };
-
-  // 計算總生料重與標籤數據
-  const totalRawWeight = rows.reduce((acc, r) => acc + (r.weight || 0), 0);
-
+  // 核心計算引擎（整合 Excel 逐項失水、吸油、固形物與總熟重推算）
   const computeLabel = () => {
     let totalCal = 0, totalPro = 0, totalFat = 0, totalSat = 0, totalTrans = 0, totalCarb = 0, totalSug = 0, totalSod = 0;
     const allergenSet = new Set<string>();
     const weightMap: { name: string; weight: number }[] = [];
 
+    let totalRawWeight = 0;
+    let estimatedSolidWeight = 0;
+    let estimatedTotalCookedWeight = 0;
+    let totalAbsorbedOilWeight = 0;
+
     for (const r of rows) {
       const item = ingredients.find((i) => i.id === r.ingredientId);
       if (!item || r.weight <= 0) continue;
 
+      totalRawWeight += r.weight;
+
+      // 1. 該項原料吸油重 (g) = 生重 * 吸油率%
+      const rowOilWeight = r.weight * (r.oilAbsorbRate / 100);
+      totalAbsorbedOilWeight += rowOilWeight;
+
+      // 2. 該項原料預估熟重 (g) = 生重 * (1 - 失水率%) + 吸油重
+      const rowCookedWeight = r.weight * (1 - r.waterLossRate / 100) + rowOilWeight;
+      estimatedTotalCookedWeight += rowCookedWeight;
+
+      // 3. 若勾選計入固形物，累加至固形物重
+      if (r.isSolid) {
+        estimatedSolidWeight += rowCookedWeight;
+      }
+
+      // 4. 累加該原料營養素（依生重計算）
       const factor = r.weight / 100;
       totalCal += item.calories * factor;
       totalPro += item.protein * factor;
@@ -342,28 +388,23 @@ export default function FoodLabelMobileApp() {
       weightMap.push({ name: item.expandedIngredients || item.name, weight: r.weight });
     }
 
-    // 彙整所有過油／油炸吸油量
-    let totalAbsorbedOil = 0;
-    for (const op of oilProcesses) {
-      const targetRow = rows.find((r) => r.uid === op.targetRowUid);
-      if (targetRow && targetRow.weight > 0 && op.absorbRate > 0) {
-        totalAbsorbedOil += targetRow.weight * (op.absorbRate / 100);
-      }
-    }
+    // 扣除整鍋熬煮湯汁蒸發水分
+    estimatedTotalCookedWeight = Math.max(10, estimatedTotalCookedWeight - potEvapLoss);
 
-    if (totalAbsorbedOil > 0) {
-      const oilItem = ingredients.find((i) => i.id === "soy_oil");
+    // 疊加總吸油量之營養與展開成分
+    if (totalAbsorbedOilWeight > 0) {
+      const oilItem = ingredients.find((i) => i.id === cookingOilId) || ingredients.find((i) => i.id === "soy_oil");
       if (oilItem) {
-        const oilFactor = totalAbsorbedOil / 100;
+        const oilFactor = totalAbsorbedOilWeight / 100;
         totalCal += oilItem.calories * oilFactor;
         totalFat += oilItem.fat * oilFactor;
         totalSat += oilItem.saturatedFat * oilFactor;
         totalTrans += oilItem.transFat * oilFactor;
-        weightMap.push({ name: oilItem.expandedIngredients, weight: totalAbsorbedOil });
+        weightMap.push({ name: oilItem.expandedIngredients, weight: totalAbsorbedOilWeight });
       }
     }
 
-    // 同名成分合併重量後再降冪排序
+    // 合併相同展開成分重量後降冪排序
     const mergedMap = new Map<string, number>();
     for (const w of weightMap) {
       mergedMap.set(w.name, (mergedMap.get(w.name) || 0) + w.weight);
@@ -374,9 +415,16 @@ export default function FoodLabelMobileApp() {
 
     const ingredientListText = sortedIngredients.map((w) => w.name).join("、") || "無";
 
-    const safeCooked = cookedWeight > 0 ? cookedWeight : 100;
-    const per100Factor = 100 / safeCooked;
-    const perServingFactor = safeCooked / (servings > 0 ? servings : 1) / safeCooked;
+    // 最終採用的成品總淨重（優先採用手動輸入實際秤重，否則採用系統自動推算熟重）
+    const finalCookedWeight =
+      manualCookedWeight !== null && manualCookedWeight > 0
+        ? manualCookedWeight
+        : Math.round(estimatedTotalCookedWeight);
+
+    const finalSolidWeight = Math.round(estimatedSolidWeight);
+
+    const per100Factor = 100 / finalCookedWeight;
+    const perServingFactor = finalCookedWeight / (servings > 0 ? servings : 1) / finalCookedWeight;
 
     const per100 = {
       cal: totalCal * per100Factor,
@@ -415,7 +463,11 @@ export default function FoodLabelMobileApp() {
       per100,
       perServ,
       kcalWarn,
-      totalAbsorbedOil,
+      totalRawWeight,
+      estimatedTotalCookedWeight: Math.round(estimatedTotalCookedWeight),
+      finalCookedWeight,
+      finalSolidWeight,
+      totalAbsorbedOilWeight: Math.round(totalAbsorbedOilWeight * 10) / 10,
     };
   };
 
@@ -425,7 +477,7 @@ export default function FoodLabelMobileApp() {
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
       <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: "16px", textAlign: "center" }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>台灣食安法食品標籤助手 (手機測試版)</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 調理包失水吸油精算</p>
+        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 烹調工藝失水吸油精算</p>
       </header>
 
       <div style={{ display: "flex", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
@@ -625,9 +677,9 @@ export default function FoodLabelMobileApp() {
       {/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
       {activeTab === "recipe" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
-          {/* 1. 產品與淨重設定 */}
+          {/* 1. 產品基本規格與整鍋製程設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h2 style={{ margin: "0 0 12px", fontSize: 15, color: "#1E3A8A" }}>1. 產品規格與失水濃縮設定</h2>
+            <h2 style={{ margin: "0 0 12px", fontSize: 15, color: "#1E3A8A" }}>1. 產品規格與製程設定</h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700 }}>產品名稱</label>
@@ -641,14 +693,28 @@ export default function FoodLabelMobileApp() {
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <div>
-                  <label style={{ fontSize: 12, fontWeight: 700 }}>煮熟後成品淨重 (g)</label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>整鍋過油用油種類</label>
+                  <select
+                    value={cookingOilId}
+                    onChange={(e) => setCookingOilId(e.target.value)}
+                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13 }}
+                  >
+                    <option value="soy_oil">大豆沙拉油</option>
+                    <option value="lard">精緻豬油</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>湯汁熬煮蒸發水分 (g)</label>
                   <input
                     type="number"
-                    value={cookedWeight}
-                    onChange={(e) => setCookedWeight(parseFloat(e.target.value) || 0)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #2563EB", backgroundColor: "#EFF6FF", boxSizing: "border-box" }}
+                    value={potEvapLoss}
+                    onChange={(e) => setPotEvapLoss(parseFloat(e.target.value) || 0)}
+                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
                   />
                 </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>本包裝含份數</label>
                   <input
@@ -658,40 +724,39 @@ export default function FoodLabelMobileApp() {
                     style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
                   />
                 </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>實際秤重覆蓋 (選填 g)</label>
+                  <input
+                    type="number"
+                    value={manualCookedWeight ?? ""}
+                    placeholder={`自動推算 ${labelResult.estimatedTotalCookedWeight}g`}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setManualCookedWeight(v === "" ? null : parseFloat(v) || 0);
+                    }}
+                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #2563EB", backgroundColor: "#EFF6FF", boxSizing: "border-box" }}
+                  />
+                </div>
               </div>
 
-              {/* 固形物重可選擇性顯示開關 */}
-              <div style={{ backgroundColor: "#F9FAFB", padding: 10, borderRadius: 8, border: "1px solid #E5E7EB" }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={showSolidWeight}
-                    onChange={(e) => setShowSolidWeight(e.target.checked)}
-                    style={{ width: 16, height: 16 }}
-                  />
-                  標示「固形物重」（湯料混合包建議勾選；純醬汁可取消）
-                </label>
-                {showSolidWeight && (
-                  <div style={{ marginTop: 8 }}>
-                    <label style={{ fontSize: 12, color: "#4B5563" }}>固形物實際重量 (g)：</label>
-                    <input
-                      type="number"
-                      value={solidWeight}
-                      onChange={(e) => setSolidWeight(parseFloat(e.target.value) || 0)}
-                      style={{ width: "100%", marginTop: 4, padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                    />
-                  </div>
-                )}
-              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={showSolidWeight}
+                  onChange={(e) => setShowSolidWeight(e.target.checked)}
+                  style={{ width: 16, height: 16 }}
+                />
+                標籤顯示「固形物：{labelResult.finalSolidWeight} 公克」（由下方勾選自動加總）
+              </label>
             </div>
           </div>
 
-          {/* 2. 投入原料與生重（搭配可搜尋彈窗） */}
+          {/* 2. 投入原料與「烹調工藝自動帶入」（濃縮 Excel 8 欄精華） */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <div>
-                <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>2. 投入原料與生重 (g)</h2>
-                <span style={{ fontSize: 11, color: "#6B7280" }}>總生重：{totalRawWeight}g ➔ 煮熟 {cookedWeight}g</span>
+                <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>2. 投入原料與烹調工藝</h2>
+                <span style={{ fontSize: 11, color: "#6B7280" }}>選擇工藝自動帶入失水率、吸油率與固形物</span>
               </div>
               <button
                 onClick={addRow}
@@ -701,134 +766,117 @@ export default function FoodLabelMobileApp() {
               </button>
             </div>
 
-            {rows.map((r) => {
-              const currentIng = ingredients.find((i) => i.id === r.ingredientId);
-              return (
-                <div key={r.uid} style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-                  {/* 點擊開啟可搜尋原料彈窗 */}
-                  <button
-                    type="button"
-                    onClick={() => openIngredientPicker(r.uid)}
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {rows.map((r) => {
+                const currentIng = ingredients.find((i) => i.id === r.ingredientId);
+                const rowOil = Math.round(r.weight * (r.oilAbsorbRate / 100) * 10) / 10;
+                const rowCooked = Math.round((r.weight * (1 - r.waterLossRate / 100) + rowOil) * 10) / 10;
+
+                return (
+                  <div
+                    key={r.uid}
                     style={{
-                      flex: 2,
-                      padding: "9px 10px",
-                      borderRadius: 6,
-                      border: "1px solid #D1D5DB",
-                      backgroundColor: currentIng?.isCustom ? "#FEF3C7" : "#F9FAFB",
-                      textAlign: "left",
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: "#111827",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
+                      padding: 10,
+                      borderRadius: 8,
+                      border: "1px solid #E5E7EB",
+                      backgroundColor: currentIng?.isCustom ? "#FFFBEB" : "#F9FAFB",
                     }}
                   >
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {currentIng ? (currentIng.isCustom ? `★ ${currentIng.name}` : currentIng.name) : "請選擇原料"}
-                    </span>
-                    <span style={{ fontSize: 11, color: "#6B7280", marginLeft: 4 }}>🔍</span>
-                  </button>
+                    {/* 第一行：搜尋選原料 ＋ 生重輸入 ＋ 刪除 */}
+                    <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => openIngredientPicker(r.uid)}
+                        style={{
+                          flex: 2,
+                          padding: "8px 10px",
+                          borderRadius: 6,
+                          border: "1px solid #D1D5DB",
+                          backgroundColor: "white",
+                          textAlign: "left",
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: "#111827",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        }}
+                      >
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {currentIng ? (currentIng.isCustom ? `★ ${currentIng.name}` : currentIng.name) : "請選擇原料"}
+                        </span>
+                        <span style={{ fontSize: 11, color: "#2563EB", marginLeft: 4 }}>🔍 切換</span>
+                      </button>
 
-                  <input
-                    type="number"
-                    value={r.weight}
-                    onChange={(e) =>
-                      setRows(rows.map((item) => (item.uid === r.uid ? { ...item, weight: parseFloat(e.target.value) || 0 } : item)))
-                    }
-                    style={{ flex: 1, padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13, width: 60, textAlign: "right" }}
-                  />
-                  <button
-                    onClick={() => removeRow(r.uid)}
-                    style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 10px", fontWeight: 700 }}
-                  >
-                    ✕
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                      <div style={{ display: "flex", alignItems: "center", flex: 1, gap: 4 }}>
+                        <input
+                          type="number"
+                          value={r.weight}
+                          onChange={(e) =>
+                            setRows(rows.map((item) => (item.uid === r.uid ? { ...item, weight: parseFloat(e.target.value) || 0 } : item)))
+                          }
+                          style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13, textAlign: "right" }}
+                        />
+                        <span style={{ fontSize: 12, color: "#4B5563" }}>g</span>
+                      </div>
 
-          {/* 3. 多項過油／油炸吸油計算（自動顯示法規換算結果） */}
-          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>3. 過油／油炸吸油換算（選填）</h2>
-              <button
-                onClick={addOilProcess}
-                style={{ backgroundColor: "#0284C7", color: "white", border: "none", padding: "6px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700 }}
-              >
-                + 新增過油項
-              </button>
-            </div>
-            <p style={{ margin: "0 0 10px", fontSize: 11, color: "#6B7280" }}>
-              參考基準：肉塊過油定型約 3~5%、蔬菜過油約 5~8%、裹粉油炸約 10~15%
-            </p>
-
-            {oilProcesses.map((op) => {
-              const targetRow = rows.find((r) => r.uid === op.targetRowUid);
-              const absorbedGram = targetRow ? Math.round(targetRow.weight * (op.absorbRate / 100) * 10) / 10 : 0;
-
-              return (
-                <div key={op.uid} style={{ backgroundColor: "#F0F9FF", padding: 10, borderRadius: 8, marginBottom: 8, border: "1px solid #BAE6FD" }}>
-                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    <select
-                      value={op.targetRowUid}
-                      onChange={(e) =>
-                        setOilProcesses(oilProcesses.map((item) => (item.uid === op.uid ? { ...item, targetRowUid: e.target.value } : item)))
-                      }
-                      style={{ flex: 2, padding: 7, borderRadius: 6, border: "1px solid #7DD3FC", fontSize: 13 }}
-                    >
-                      {rows.map((r) => {
-                        const ing = ingredients.find((i) => i.id === r.ingredientId);
-                        return (
-                          <option key={r.uid} value={r.uid}>
-                            {ing?.name} ({r.weight}g)
-                          </option>
-                        );
-                      })}
-                    </select>
-
-                    <div style={{ display: "flex", alignItems: "center", gap: 4, flex: 1 }}>
-                      <input
-                        type="number"
-                        value={op.absorbRate}
-                        onChange={(e) =>
-                          setOilProcesses(
-                            oilProcesses.map((item) =>
-                              item.uid === op.uid ? { ...item, absorbRate: parseFloat(e.target.value) || 0 } : item
-                            )
-                          )
-                        }
-                        style={{ width: 50, padding: 7, borderRadius: 6, border: "1px solid #7DD3FC", textAlign: "right", fontSize: 13 }}
-                      />
-                      <span style={{ fontSize: 12, fontWeight: 700 }}>%</span>
+                      <button
+                        onClick={() => removeRow(r.uid)}
+                        style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 10px", fontWeight: 700 }}
+                      >
+                        ✕
+                      </button>
                     </div>
 
-                    <button
-                      onClick={() => removeOilProcess(op.uid)}
-                      style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "6px 9px", fontWeight: 700 }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  {/* 直接顯示系統自動套用法規公式算出的吸油量 */}
-                  <div style={{ marginTop: 6, fontSize: 12, color: "#0369A1", fontWeight: 600 }}>
-                    ↳ 自動計入吸油量：+{absorbedGram} 公克（大豆沙拉油熱量與脂肪已併入標籤）
-                  </div>
-                </div>
-              );
-            })}
+                    {/* 第二行：烹調工藝下拉選單 ＋ 計入固形物勾選 */}
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <select
+                        value={r.methodId}
+                        onChange={(e) => handleMethodChange(r.uid, e.target.value)}
+                        style={{ flex: 2, padding: "6px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 12, backgroundColor: "white" }}
+                      >
+                        {COOKING_METHODS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
 
-            {oilProcesses.length === 0 && (
-              <div style={{ fontSize: 12, color: "#9CA3AF", textAlign: "center", padding: "8px 0" }}>
-                目前無過油／油炸步驟（純水煮或燉煮）
-              </div>
-            )}
+                      <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 600, color: "#374151", whiteSpace: "nowrap" }}>
+                        <input
+                          type="checkbox"
+                          checked={r.isSolid}
+                          onChange={(e) =>
+                            setRows(rows.map((item) => (item.uid === r.uid ? { ...item, isSolid: e.target.checked } : item)))
+                          }
+                        />
+                        計入固形物
+                      </label>
+                    </div>
+
+                    {/* 第三行：自動推算結果透明提示（免手動改寫公式） */}
+                    <div style={{ marginTop: 6, fontSize: 11, color: "#4B5563", display: "flex", justifyContent: "space-between" }}>
+                      <span>
+                        失水 {r.waterLossRate}% | 吸油 {r.oilAbsorbRate}% {rowOil > 0 ? `(+${rowOil}g油)` : ""}
+                      </span>
+                      <span style={{ fontWeight: 700, color: "#1E3A8A" }}>預估熟重：{rowCooked}g</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 整鍋彙整統計列 */}
+            <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
+              <div><strong>📊 系統自動推算彙整：</strong></div>
+              <div>• 總投入生重：{labelResult.totalRawWeight} g（含總吸油 +{labelResult.totalAbsorbedOilWeight} g）</div>
+              <div>• 預估煮熟總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
+            </div>
           </div>
 
-          {/* 4. 台灣食安法標籤即時預覽 */}
+          {/* 3. 台灣食安法標籤即時預覽 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>4. 台灣食安法標籤即時預覽</h2>
+            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>3. 台灣食安法標籤即時預覽</h2>
 
             {labelResult.kcalWarn && (
               <div style={{ padding: 8, backgroundColor: "#FEF2F2", color: "#B91C1C", fontSize: 12, borderRadius: 6, marginBottom: 10 }}>
@@ -840,8 +888,8 @@ export default function FoodLabelMobileApp() {
               <div><strong>品名：</strong>{productTitle}</div>
               <div><strong>內容物：</strong>{labelResult.ingredientListText}</div>
               <div>
-                <strong>淨重：</strong>{cookedWeight} 公克
-                {showSolidWeight && `（固形物：${solidWeight} 公克）`}
+                <strong>淨重：</strong>{labelResult.finalCookedWeight} 公克
+                {showSolidWeight && `（固形物：${labelResult.finalSolidWeight} 公克）`}
               </div>
               <div><strong>過敏原資訊：</strong>{labelResult.allergensText}</div>
 
@@ -854,7 +902,7 @@ export default function FoodLabelMobileApp() {
                   </tr>
                   <tr>
                     <td colSpan={3} style={{ borderBottom: "1.5px solid black", padding: "4px 6px" }}>
-                      每一份量 {Math.round(cookedWeight / (servings || 1))} 公克<br />
+                      每一份量 {Math.round(labelResult.finalCookedWeight / (servings || 1))} 公克<br />
                       本包裝含 {servings} 份
                     </td>
                   </tr>
@@ -948,7 +996,6 @@ export default function FoodLabelMobileApp() {
               </button>
             </div>
 
-            {/* 關鍵字搜尋框 */}
             <input
               type="text"
               autoFocus
@@ -966,7 +1013,6 @@ export default function FoodLabelMobileApp() {
               }}
             />
 
-            {/* 滾動清單區 */}
             <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
               {filteredCustom.length > 0 && (
                 <>
