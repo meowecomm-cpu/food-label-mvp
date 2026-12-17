@@ -1082,6 +1082,101 @@ export default function FoodLabelMobileApp() {
                     <option value="soy_oil">大豆沙拉油</option>
                     <option value="lard">精緻豬油</option>
                   </select>
+                        {/* ================= LOGO 拍攝裁剪彈窗 ================= */}
+      {logoCropSrc && (
+        <div
+          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.75)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+        >
+          <div style={{ backgroundColor: "white", width: "100%", maxWidth: 440, borderRadius: 16, padding: 16, maxHeight: "90vh", overflowY: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <strong style={{ fontSize: 16, color: "#1E3A8A" }}>✂️ 裁剪公司 LOGO 範圍</strong>
+              <button onClick={() => setLogoCropSrc(null)} style={{ backgroundColor: "#F3F4F6", border: "none", borderRadius: 6, padding: "4px 10px", fontWeight: 700 }}>
+                取消
+              </button>
+            </div>
+
+            {/* 即時裁切框預覽 */}
+            <div style={{ position: "relative", width: "100%", backgroundColor: "#111827", borderRadius: 8, overflow: "hidden", marginBottom: 12 }}>
+              <img src={logoCropSrc} alt="裁剪預覽" style={{ width: "100%", maxHeight: 240, objectFit: "contain", display: "block" }} />
+              {/* 暗化遮罩 + 亮色裁切框 */}
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${cropBox.left}%`,
+                  right: `${cropBox.right}%`,
+                  top: `${cropBox.top}%`,
+                  bottom: `${cropBox.bottom}%`,
+                  border: "2px solid #10B981",
+                  boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.58)",
+                  pointerEvents: "none",
+                }}
+              />
+            </div>
+
+            {/* 四邊滑桿微調 */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12, marginBottom: 10 }}>
+              <div>
+                <label>左邊界：{cropBox.left}%</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={80 - cropBox.right}
+                  value={cropBox.left}
+                  onChange={(e) => setCropBox({ ...cropBox, left: Number(e.target.value) })}
+                  style={{ width: "100%" }}
+                />
+              </div>
+              <div>
+                <label>右邊界：{cropBox.right}%</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={80 - cropBox.left}
+                  value={cropBox.right}
+                  onChange={(e) => setCropBox({ ...cropBox, right: Number(e.target.value) })}
+                  style={{ width: "100%" }}
+                />
+              </div>
+              <div>
+                <label>上邊界：{cropBox.top}%</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={80 - cropBox.bottom}
+                  value={cropBox.top}
+                  onChange={(e) => setCropBox({ ...cropBox, top: Number(e.target.value) })}
+                  style={{ width: "100%" }}
+                />
+              </div>
+              <div>
+                <label>下邊界：{cropBox.bottom}%</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={80 - cropBox.top}
+                  value={cropBox.bottom}
+                  onChange={(e) => setCropBox({ ...cropBox, bottom: Number(e.target.value) })}
+                  style={{ width: "100%" }}
+                />
+              </div>
+            </div>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 700, color: "#065F46", backgroundColor: "#ECFDF5", padding: "8px 10px", borderRadius: 8, marginBottom: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={logoAutoClean} onChange={(e) => setLogoAutoClean(e.target.checked)} />
+              自動白底去背並轉純黑銳利化（適合相機翻拍紙本/名片 LOGO）
+            </label>
+
+            <button
+              type="button"
+              onClick={handleConfirmLogoCrop}
+              style={{ width: "100%", backgroundColor: "#059669", color: "white", border: "none", borderRadius: 8, padding: 12, fontSize: 15, fontWeight: 700, cursor: "pointer" }}
+            >
+              ✅ 確認裁剪並套用 LOGO
+            </button>
+          </div>
+        </div>
+      )}
+
                 </div>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>湯汁熬煮蒸發水分 (g)</label>
