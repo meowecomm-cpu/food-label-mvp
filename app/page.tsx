@@ -1275,33 +1275,43 @@ export default function FoodLabelMobileApp() {
 
             {/* 標籤即時預覽區 */}
             <div style={{ border: "2px solid black", padding: 10, backgroundColor: "white", color: "black" }}>
-              {/* 模式 A：雙欄緊湊貼紙（省空間） */}
-              {labelLayout === "split_compact" && (
-                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 8, alignItems: "start" }}>
-                  <div style={{ fontSize: 10.5, lineHeight: 1.38 }}>
-                    {companyLogo && (
-                      <div style={{ marginBottom: 4 }}>
-                        <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight, width: "auto", objectFit: "contain", display: "block" }} />
-                      </div>
-                    )}
-                    <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 3 }}>{productTitle}</div>
-                    <div style={{ marginBottom: 2 }}>
-                      <strong>內容物：</strong>{labelResult.ingredientListText}
-                    </div>
-                    <div style={{ marginBottom: 2 }}>
-                      <strong>淨重：</strong>{labelResult.finalCookedWeight}公克
-                      {showSolidWeight && `（固形物：${labelResult.finalSolidWeight}公克）`}
-                    </div>
-                    <div style={{ marginBottom: 4 }}>
-                      <strong>過敏原：</strong>{labelResult.allergensText}
-                    </div>
-                    {codeType !== "none" && (
-                      <div style={{ marginTop: 4 }}>{renderCodeGraphic(true)}</div>
-                    )}
-                  </div>
-                  <div>{renderNutritionTable(true)}</div>
-                </div>
-              )}
+           {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 在最右貼近營養標示格） */}
+           {labelLayout === "split_compact" && (
+             <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 8, alignItems: "stretch" }}>
+               <div style={{ fontSize: 10.5, lineHeight: 1.38, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                 <div>
+                   <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 3 }}>{productTitle}</div>
+                   <div style={{ marginBottom: 2 }}>
+                     <strong>內容物：</strong>{labelResult.ingredientListText}
+                   </div>
+                   <div style={{ marginBottom: 2 }}>
+                     <strong>淨重：</strong>{labelResult.finalCookedWeight}公克
+                     {showSolidWeight && `（固形物：${labelResult.finalSolidWeight}公克）`}
+                   </div>
+                   <div style={{ marginBottom: 4 }}>
+                     <strong>過敏原：</strong>{labelResult.allergensText}
+                   </div>
+                 </div>
+
+                 {(codeType !== "none" || companyLogo) && (
+                   <div style={{ marginTop: 6, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 6 }}>
+                     <div>{codeType !== "none" && renderCodeGraphic(true)}</div>
+                     {companyLogo && (
+                       <div style={{ marginLeft: "auto", display: "flex", alignItems: "flex-end" }}>
+                         <img
+                           src={companyLogo}
+                           alt="公司 LOGO"
+                           style={{ height: logoHeight, maxWidth: 85, width: "auto", objectFit: "contain", display: "block" }}
+                         />
+                       </div>
+                     )}
+                   </div>
+                 )}
+               </div>
+               <div>{renderNutritionTable(true)}</div>
+             </div>
+           )}
+
 
               {/* 模式 B：小包裝橫式（表面積 < 100cm² 適用） */}
               {labelLayout === "small_horizontal" && (
