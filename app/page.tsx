@@ -1064,8 +1064,7 @@ export default function FoodLabelMobileApp() {
                     onClick={() => setCodeType(ct.id as typeof codeType)}
                     style={{
                       flex: 1,
-                      padding: "6px 4
-                      px",
+                      padding: "6px 4px",
                       borderRadius: 6,
                       fontSize: 11,
                       fontWeight: 700,
