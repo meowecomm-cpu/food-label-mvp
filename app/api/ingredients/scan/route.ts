@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type, Schema } from "@google/genai";
 
 // 初始化 Gemini SDK（自動讀取環境變數 GEMINI_API_KEY）
-const ai = new GoogleGenAI();
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 // 定義嚴格的 JSON 輸出結構，強制 AI 必須依此格式回傳
 const ingredientScanSchema: Schema = {
