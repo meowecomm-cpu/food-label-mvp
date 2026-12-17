@@ -20,13 +20,12 @@ interface IngredientItem {
   category?: string;
 }
 
-// 烹調工藝預設庫（對應 Excel 自動帶入邏輯）
 interface CookingMethodPreset {
   id: string;
   label: string;
-  defaultWaterLoss: number; // 失水率 (%)
-  defaultOilAbsorb: number; // 吸油率 (%)
-  defaultIsSolid: boolean;  // 預設是否計入固形物
+  defaultWaterLoss: number;
+  defaultOilAbsorb: number;
+  defaultIsSolid: boolean;
 }
 
 const COOKING_METHODS: CookingMethodPreset[] = [
@@ -44,9 +43,9 @@ interface RecipeRow {
   ingredientId: string;
   weight: number;
   methodId: string;
-  waterLossRate: number; // 可微調失水率 (%)
-  oilAbsorbRate: number; // 可微調吸油率 (%)
-  isSolid: boolean;      // 是否計入固形物
+  waterLossRate: number;
+  oilAbsorbRate: number;
+  isSolid: boolean;
 }
 
 interface PendingPhoto {
@@ -86,10 +85,7 @@ async function compressImage(file: File): Promise<Blob> {
       if (!ctx) return reject(new Error("Canvas 初始化失敗"));
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
-        (blob) => {
-          if (blob) resolve(blob);
-          else reject(new Error("圖片壓縮失敗"));
-        },
+        (blob) => (blob ? resolve(blob) : reject(new Error("圖片壓縮失敗"))),
         "image/jpeg",
         0.85
       );
@@ -108,62 +104,142 @@ function formatTwNutrient(val: number, type: "cal" | "macro" | "trans" | "sodium
 export default function FoodLabelMobileApp() {
   const [activeTab, setActiveTab] = useState<"scan" | "recipe">("recipe");
   const [ingredients, setIngredients] = useState<IngredientItem[]>(DEFAULT_INGREDIENTS);
-
-  useEffect(() => {
-    const saved = localStorage.getItem("custom_ingredients_v1");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        setIngredients([...DEFAULT_INGREDIENTS, ...parsed]);
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
   const [tfdaLoading, setTfdaLoading] = useState(false);
-const [tfdaCount, setTfdaCount] = useState(0);
+  const [tfdaCount, setTfdaCount] = useState(0);
 
-useEffect(() => {
-  const savedTfda = localStorage.getItem("tfda_ingredients_cache_v1");
-  if (savedTfda) {
+  // 初始化載入自訂調味料與食藥署快取庫
+  useEffect(() => {
+    let customList: IngredientItem[] = [];
+    let tfdaList: IngredientItem[] = [];
+
     try {
-      const parsedTfda = JSON.parse(savedTfda);
-      if (Array.isArray(parsedTfda) && parsedTfda.length > 0) {
-        setTfdaCount(parsedTfda.length);
-        setIngredients((prev) => {
-          const nonTfda = prev.filter((i) => !i.isTfda);
-          return [...nonTfda, ...parsedTfda];
-        });
+      const savedCustom = localStorage.getItem("custom_ingredients_v1");
+      if (savedCustom) customList = JSON.parse(savedCustom);
+    } catch {
+      // ignore
+    }
+
+    try {
+      const savedTfda = localStorage.getItem("tfda_ingredients_cache_v1");
+      if (savedTfda) {
+        tfdaList = JSON.parse(savedTfda);
+        if (Array.isArray(tfdaList)) setTfdaCount(tfdaList.length);
       }
     } catch {
       // ignore
     }
-  }
-}, []);
 
-const handleSyncTfdaDatabase = async () => {
-  setTfdaLoading(true);
-  try {
-    const res = await fetch("/api/tfda");
-    const json = await res.json();
-    if (!res.ok) {
-      alert("同步失敗：" + (json.error || "請稍後再試"));
-      return;
+    setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
+  }, []);
+
+  // 一鍵載入後端內建食藥署精選庫
+  const handleSyncTfdaDatabase = async () => {
+    setTfdaLoading(true);
+    try {
+      const res = await fetch("/api/tfda");
+      const json = await res.json();
+      if (!res.ok) {
+        alert("載入失敗：" + (json.error || "請稍後再試"));
+        return;
+      }
+      localStorage.setItem("tfda_ingredients_cache_v1", JSON.stringify(json.data));
+      setTfdaCount(json.count);
+      setIngredients((prev) => [...prev.filter((i) => !i.isTfda), ...json.data]);
+      alert(`🎉 已秒速載入食藥署精選 ${json.count} 筆核心食材庫！`);
+    } catch {
+      alert("連線發生錯誤，請檢查網路");
+    } finally {
+      setTfdaLoading(false);
     }
-    localStorage.setItem("tfda_ingredients_cache_v1", JSON.stringify(json.data));
-    setTfdaCount(json.count);
-    setIngredients((prev) => {
-      const nonTfda = prev.filter((i) => !i.isTfda);
-      return [...nonTfda, ...json.data];
-    });
-    alert(`🎉 成功同步衛福部食藥署 ${json.count} 筆最新食材資料庫！`);
-  } catch {
-    alert("連線食藥署資料庫發生錯誤，請檢查網路");
-  } finally {
-    setTfdaLoading(false);
-  }
-};
+  };
 
+  // 本地端直接解析政府資料開放平臺 (data.gov.tw) 下載的完整 2,200+ 筆 JSON 檔
+  const handleImportGovFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setTfdaLoading(true);
+
+    try {
+      const text = await file.text();
+      const rawList = JSON.parse(text);
+      if (!Array.isArray(rawList)) {
+        alert("JSON 格式不符，請確認下載的是政府資料開放平臺的「食品營養成分資料集」JSON 檔");
+        return;
+      }
+
+      const map = new Map<string, IngredientItem>();
+      for (const row of rawList) {
+        const id = String(row["整合編號"] || "").trim();
+        const rawName = String(row["樣品名稱"] || "").trim();
+        if (!id || !rawName) continue;
+
+        if (!map.has(id)) {
+          const cleanName = rawName.replace(/\(.*?\)/g, "").trim() || rawName;
+          const category = String(row["食品分類"] || "").trim();
+          const allergens: string[] = [];
+
+          if (rawName.includes("蝦") || rawName.includes("蟹")) allergens.push("甲殼類");
+          else if (category.includes("魚貝") || rawName.includes("魚")) allergens.push("魚類");
+          if (category.includes("蛋") || rawName.includes("蛋")) allergens.push("蛋");
+          if (category.includes("乳") || rawName.includes("奶") || rawName.includes("乳")) allergens.push("牛奶");
+          if (rawName.includes("花生")) allergens.push("花生");
+          if (rawName.includes("芝麻")) allergens.push("芝麻");
+          if (rawName.includes("黃豆") || rawName.includes("大豆") || rawName.includes("豆腐") || rawName.includes("豆干")) {
+            allergens.push("大豆");
+          }
+          if (rawName.includes("小麥") || rawName.includes("麵粉") || rawName.includes("麵條")) {
+            allergens.push("含麩質之穀物");
+          }
+
+          map.set(id, {
+            id: `tfda_${id}`,
+            name: rawName,
+            category,
+            expandedIngredients: cleanName,
+            allergens,
+            calories: 0,
+            protein: 0,
+            fat: 0,
+            saturatedFat: 0,
+            transFat: 0,
+            carbohydrates: 0,
+            sugar: 0,
+            sodium: 0,
+            isTfda: true,
+          });
+        }
+
+        const item = map.get(id)!;
+        const itemName = String(row["分析項"] || "").trim();
+        const val = parseFloat(String(row["每100克含量"] || "0")) || 0;
+
+        if (itemName === "修正熱量" || (itemName === "熱量" && item.calories === 0)) item.calories = val;
+        else if (itemName === "粗蛋白") item.protein = val;
+        else if (itemName === "粗脂肪") item.fat = val;
+        else if (itemName === "飽和脂肪") item.saturatedFat = val;
+        else if (itemName === "反式脂肪") item.transFat = val;
+        else if (itemName === "總碳水化合物") item.carbohydrates = val;
+        else if (itemName === "糖質總量") item.sugar = val;
+        else if (itemName === "鈉") item.sodium = val;
+      }
+
+      const resultList = Array.from(map.values());
+      if (resultList.length === 0) {
+        alert("檔案內找不到有效的食藥署食材資料，請確認下載的是「食品營養成分資料集」JSON 檔");
+        return;
+      }
+
+      localStorage.setItem("tfda_ingredients_cache_v1", JSON.stringify(resultList));
+      setTfdaCount(resultList.length);
+      setIngredients((prev) => [...prev.filter((i) => !i.isTfda), ...resultList]);
+      alert(`🎉 成功解析並永久匯入完整衛福部食藥署 ${resultList.length} 筆食材資料庫！`);
+    } catch {
+      alert("檔案讀取失敗，請確認選取的是未損壞的 JSON 檔案");
+    } finally {
+      setTfdaLoading(false);
+      e.target.value = "";
+    }
+  };
 
   // ================= 可搜尋原料選擇彈窗狀態 =================
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -178,25 +254,18 @@ const handleSyncTfdaDatabase = async () => {
 
   const handleSelectIngredient = (ingId: string) => {
     if (pickingForRowUid) {
-      setRows((prev) =>
-        prev.map((r) => (r.uid === pickingForRowUid ? { ...r, ingredientId: ingId } : r))
-      );
+      setRows((prev) => prev.map((r) => (r.uid === pickingForRowUid ? { ...r, ingredientId: ingId } : r)));
     }
     setPickerOpen(false);
     setPickingForRowUid(null);
   };
 
+  const kw = searchKeyword.toLowerCase();
   const filteredCustom = ingredients.filter(
-    (i) =>
-      i.isCustom &&
-      (i.name.toLowerCase().includes(searchKeyword.toLowerCase()) ||
-        i.expandedIngredients.toLowerCase().includes(searchKeyword.toLowerCase()))
+    (i) => i.isCustom && (i.name.toLowerCase().includes(kw) || i.expandedIngredients.toLowerCase().includes(kw))
   );
   const filteredDefault = ingredients.filter(
-    (i) =>
-      !i.isCustom &&
-      (i.name.toLowerCase().includes(searchKeyword.toLowerCase()) ||
-        i.expandedIngredients.toLowerCase().includes(searchKeyword.toLowerCase()))
+    (i) => !i.isCustom && (i.name.toLowerCase().includes(kw) || i.expandedIngredients.toLowerCase().includes(kw))
   );
 
   // ================= 分頁 1：多張照片 AI 建檔狀態 =================
@@ -261,14 +330,9 @@ const handleSyncTfdaDatabase = async () => {
 
     try {
       const formData = new FormData();
-      pendingPhotos.forEach((p, idx) => {
-        formData.append("images", p.blob, `photo_${idx + 1}.jpg`);
-      });
+      pendingPhotos.forEach((p, idx) => formData.append("images", p.blob, `photo_${idx + 1}.jpg`));
 
-      const res = await fetch("/api/ingredients/scan", {
-        method: "POST",
-        body: formData,
-      });
+      const res = await fetch("/api/ingredients/scan", { method: "POST", body: formData });
       const json = await res.json();
 
       if (!res.ok) {
@@ -315,16 +379,13 @@ const handleSyncTfdaDatabase = async () => {
     const finalItem: IngredientItem = {
       ...scanForm,
       id: scanForm.id || "custom_" + Date.now(),
-      allergens: allergenInput
-        .split(/[、,，]/)
-        .map((s) => s.trim())
-        .filter(Boolean),
+      allergens: allergenInput.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
     };
 
     const customOnly = ingredients.filter((i) => i.isCustom);
     const updatedCustom = [finalItem, ...customOnly];
     localStorage.setItem("custom_ingredients_v1", JSON.stringify(updatedCustom));
-    setIngredients([...DEFAULT_INGREDIENTS, ...updatedCustom]);
+    setIngredients((prev) => [...prev.filter((i) => !i.isCustom), ...updatedCustom]);
 
     setPendingPhotos([]);
     setScanSuccessMsg("");
@@ -334,9 +395,9 @@ const handleSyncTfdaDatabase = async () => {
 
   // ================= 分頁 2：調理包配方計算狀態 =================
   const [productTitle, setProductTitle] = useState("古早味紅燒牛腩調理包");
-  const [cookingOilId, setCookingOilId] = useState<string>("soy_oil"); // 整鍋過油用油種類
-  const [potEvapLoss, setPotEvapLoss] = useState<number>(60); // 湯汁熬煮整鍋蒸發水分(g)
-  const [manualCookedWeight, setManualCookedWeight] = useState<number | null>(null); // 若有實際秤重可覆蓋
+  const [cookingOilId, setCookingOilId] = useState<string>("soy_oil");
+  const [potEvapLoss, setPotEvapLoss] = useState<number>(60);
+  const [manualCookedWeight, setManualCookedWeight] = useState<number | null>(null);
   const [showSolidWeight, setShowSolidWeight] = useState<boolean>(true);
   const [servings, setServings] = useState<number>(1);
 
@@ -366,30 +427,20 @@ const handleSyncTfdaDatabase = async () => {
     ]);
   };
 
-  const removeRow = (uid: string) => {
-    setRows(rows.filter((r) => r.uid !== uid));
-  };
+  const removeRow = (uid: string) => setRows(rows.filter((r) => r.uid !== uid));
 
-  // 當切換「烹調工藝」時，自動帶入失水率、吸油率與固形物設定（對應 Excel 公式）
   const handleMethodChange = (rowUid: string, newMethodId: string) => {
     const preset = COOKING_METHODS.find((m) => m.id === newMethodId);
     if (!preset) return;
     setRows((prev) =>
       prev.map((r) =>
         r.uid === rowUid
-          ? {
-              ...r,
-              methodId: newMethodId,
-              waterLossRate: preset.defaultWaterLoss,
-              oilAbsorbRate: preset.defaultOilAbsorb,
-              isSolid: preset.defaultIsSolid,
-            }
+          ? { ...r, methodId: newMethodId, waterLossRate: preset.defaultWaterLoss, oilAbsorbRate: preset.defaultOilAbsorb, isSolid: preset.defaultIsSolid }
           : r
       )
     );
   };
 
-  // 核心計算引擎（整合 Excel 逐項失水、吸油、固形物與總熟重推算）
   const computeLabel = () => {
     let totalCal = 0, totalPro = 0, totalFat = 0, totalSat = 0, totalTrans = 0, totalCarb = 0, totalSug = 0, totalSod = 0;
     const allergenSet = new Set<string>();
@@ -405,21 +456,13 @@ const handleSyncTfdaDatabase = async () => {
       if (!item || r.weight <= 0) continue;
 
       totalRawWeight += r.weight;
-
-      // 1. 該項原料吸油重 (g) = 生重 * 吸油率%
       const rowOilWeight = r.weight * (r.oilAbsorbRate / 100);
       totalAbsorbedOilWeight += rowOilWeight;
 
-      // 2. 該項原料預估熟重 (g) = 生重 * (1 - 失水率%) + 吸油重
       const rowCookedWeight = r.weight * (1 - r.waterLossRate / 100) + rowOilWeight;
       estimatedTotalCookedWeight += rowCookedWeight;
+      if (r.isSolid) estimatedSolidWeight += rowCookedWeight;
 
-      // 3. 若勾選計入固形物，累加至固形物重
-      if (r.isSolid) {
-        estimatedSolidWeight += rowCookedWeight;
-      }
-
-      // 4. 累加該原料營養素（依生重計算）
       const factor = r.weight / 100;
       totalCal += item.calories * factor;
       totalPro += item.protein * factor;
@@ -434,10 +477,8 @@ const handleSyncTfdaDatabase = async () => {
       weightMap.push({ name: item.expandedIngredients || item.name, weight: r.weight });
     }
 
-    // 扣除整鍋熬煮湯汁蒸發水分
     estimatedTotalCookedWeight = Math.max(10, estimatedTotalCookedWeight - potEvapLoss);
 
-    // 疊加總吸油量之營養與展開成分
     if (totalAbsorbedOilWeight > 0) {
       const oilItem = ingredients.find((i) => i.id === cookingOilId) || ingredients.find((i) => i.id === "soy_oil");
       if (oilItem) {
@@ -450,27 +491,20 @@ const handleSyncTfdaDatabase = async () => {
       }
     }
 
-    // 合併相同展開成分重量後降冪排序
     const mergedMap = new Map<string, number>();
-    for (const w of weightMap) {
-      mergedMap.set(w.name, (mergedMap.get(w.name) || 0) + w.weight);
-    }
+    for (const w of weightMap) mergedMap.set(w.name, (mergedMap.get(w.name) || 0) + w.weight);
+
     const sortedIngredients = Array.from(mergedMap.entries())
       .map(([name, weight]) => ({ name, weight }))
       .sort((a, b) => b.weight - a.weight);
 
     const ingredientListText = sortedIngredients.map((w) => w.name).join("、") || "無";
-
-    // 最終採用的成品總淨重（優先採用手動輸入實際秤重，否則採用系統自動推算熟重）
     const finalCookedWeight =
-      manualCookedWeight !== null && manualCookedWeight > 0
-        ? manualCookedWeight
-        : Math.round(estimatedTotalCookedWeight);
-
+      manualCookedWeight !== null && manualCookedWeight > 0 ? manualCookedWeight : Math.round(estimatedTotalCookedWeight);
     const finalSolidWeight = Math.round(estimatedSolidWeight);
 
     const per100Factor = 100 / finalCookedWeight;
-    const perServingFactor = finalCookedWeight / (servings > 0 ? servings : 1) / finalCookedWeight;
+    const perServingFactor = 1 / (servings > 0 ? servings : 1);
 
     const per100 = {
       cal: totalCal * per100Factor,
@@ -521,7 +555,7 @@ const handleSyncTfdaDatabase = async () => {
 
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
-      <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: "16px", textAlign: "center" }}>
+      <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: 16, textAlign: "center" }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>台灣食安法食品標籤助手 (手機測試版)</h1>
         <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 烹調工藝失水吸油精算</p>
       </header>
@@ -556,38 +590,14 @@ const handleSyncTfdaDatabase = async () => {
         <div style={{ padding: 16 }}>
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <label
-                style={{
-                  flex: 1, backgroundColor: "#EFF6FF", color: "#1D4ED8", border: "1.5px dashed #3B82F6",
-                  textAlign: "center", padding: "12px 8px", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer",
-                }}
-              >
+              <label style={{ flex: 1, backgroundColor: "#EFF6FF", color: "#1D4ED8", border: "1.5px dashed #3B82F6", textAlign: "center", padding: "12px 8px", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
                 📷 拍攝一張加入 ({pendingPhotos.length}/4)
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleAddPhotos}
-                  disabled={scanning || pendingPhotos.length >= 4}
-                  style={{ display: "none" }}
-                />
+                <input type="file" accept="image/*" capture="environment" onChange={handleAddPhotos} disabled={scanning || pendingPhotos.length >= 4} style={{ display: "none" }} />
               </label>
 
-              <label
-                style={{
-                  flex: 1, backgroundColor: "#F3F4F6", color: "#374151", border: "1.5px dashed #9CA3AF",
-                  textAlign: "center", padding: "12px 8px", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer",
-                }}
-              >
+              <label style={{ flex: 1, backgroundColor: "#F3F4F6", color: "#374151", border: "1.5px dashed #9CA3AF", textAlign: "center", padding: "12px 8px", borderRadius: 10, fontWeight: 700, fontSize: 14, cursor: "pointer" }}>
                 🖼️ 從相簿多選
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleAddPhotos}
-                  disabled={scanning || pendingPhotos.length >= 4}
-                  style={{ display: "none" }}
-                />
+                <input type="file" accept="image/*" multiple onChange={handleAddPhotos} disabled={scanning || pendingPhotos.length >= 4} style={{ display: "none" }} />
               </label>
             </div>
 
@@ -599,10 +609,7 @@ const handleSyncTfdaDatabase = async () => {
                       <img src={p.previewUrl} alt={`照片 ${index + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                       <button
                         onClick={() => removePhoto(p.id)}
-                        style={{
-                          position: "absolute", top: 2, right: 2, backgroundColor: "rgba(220,38,38,0.9)",
-                          color: "white", border: "none", borderRadius: "50%", width: 20, height: 20, fontSize: 11, fontWeight: 700,
-                        }}
+                        style={{ position: "absolute", top: 2, right: 2, backgroundColor: "rgba(220,38,38,0.9)", color: "white", border: "none", borderRadius: "50%", width: 20, height: 20, fontSize: 11, fontWeight: 700 }}
                       >
                         ✕
                       </button>
@@ -613,10 +620,7 @@ const handleSyncTfdaDatabase = async () => {
                 <button
                   onClick={handleStartAiScan}
                   disabled={scanning}
-                  style={{
-                    marginTop: 12, width: "100%", backgroundColor: scanning ? "#93C5FD" : "#2563EB",
-                    color: "white", padding: "13px", borderRadius: 10, border: "none", fontWeight: 700, fontSize: 16, cursor: "pointer",
-                  }}
+                  style={{ marginTop: 12, width: "100%", backgroundColor: scanning ? "#93C5FD" : "#2563EB", color: "white", padding: 13, borderRadius: 10, border: "none", fontWeight: 700, fontSize: 16, cursor: "pointer" }}
                 >
                   {scanning ? `⏳ 正在合併辨識 ${pendingPhotos.length} 張照片...` : `🚀 開始 AI 合併辨識 (${pendingPhotos.length} 張照片)`}
                 </button>
@@ -633,9 +637,7 @@ const handleSyncTfdaDatabase = async () => {
               <div style={{ marginTop: 12, padding: 10, backgroundColor: "#FEF2F2", border: "1px solid #EF4444", color: "#991B1B", borderRadius: 8, fontSize: 13 }}>
                 <strong>⚠️ AI 防呆異常提醒：</strong>
                 <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                  {warnings.map((w, idx) => (
-                    <li key={idx}>{w}</li>
-                  ))}
+                  {warnings.map((w, idx) => <li key={idx}>{w}</li>)}
                 </ul>
               </div>
             )}
@@ -643,40 +645,20 @@ const handleSyncTfdaDatabase = async () => {
             <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700 }}>調味料名稱（唯一鍵）</label>
-                <input
-                  type="text"
-                  value={scanForm.name}
-                  onChange={(e) => setScanForm({ ...scanForm, name: e.target.value })}
-                  placeholder="例如：龜甲萬甘醇醬油"
-                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                />
+                <input type="text" value={scanForm.name} onChange={(e) => setScanForm({ ...scanForm, name: e.target.value })} placeholder="例如：龜甲萬甘醇醬油" style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
               </div>
 
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700 }}>法定展開成分</label>
-                <textarea
-                  rows={2}
-                  value={scanForm.expandedIngredients}
-                  onChange={(e) => setScanForm({ ...scanForm, expandedIngredients: e.target.value })}
-                  placeholder="例如：水、非基因改造黃豆、小麥、食鹽..."
-                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                />
+                <textarea rows={2} value={scanForm.expandedIngredients} onChange={(e) => setScanForm({ ...scanForm, expandedIngredients: e.target.value })} placeholder="例如：水、非基因改造黃豆、小麥、食鹽..." style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
               </div>
 
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700 }}>過敏原標記（頓號分隔）</label>
-                <input
-                  type="text"
-                  value={allergenInput}
-                  onChange={(e) => setAllergenInput(e.target.value)}
-                  placeholder="例如：大豆、含麩質之穀物"
-                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                />
+                <input type="text" value={allergenInput} onChange={(e) => setAllergenInput(e.target.value)} placeholder="例如：大豆、含麩質之穀物" style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
               </div>
 
-              <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6, color: "#1E3A8A" }}>
-                每 100 公克/毫升 營養數據核對：
-              </div>
+              <div style={{ fontSize: 13, fontWeight: 700, marginTop: 6, color: "#1E3A8A" }}>每 100 公克/毫升 營養數據核對：</div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 {[
@@ -696,11 +678,7 @@ const handleSyncTfdaDatabase = async () => {
                       step="0.1"
                       value={scanForm[f.key as keyof IngredientItem] as number}
                       onChange={(e) => setScanForm({ ...scanForm, [f.key]: parseFloat(e.target.value) || 0 })}
-                      style={{
-                        width: "100%", padding: 6, borderRadius: 6,
-                        border: warnings.length > 0 ? "1px solid #EF4444" : "1px solid #D1D5DB",
-                        boxSizing: "border-box",
-                      }}
+                      style={{ width: "100%", padding: 6, borderRadius: 6, border: warnings.length > 0 ? "1px solid #EF4444" : "1px solid #D1D5DB", boxSizing: "border-box" }}
                     />
                   </div>
                 ))}
@@ -708,10 +686,7 @@ const handleSyncTfdaDatabase = async () => {
 
               <button
                 onClick={handleSaveCustomIngredient}
-                style={{
-                  marginTop: 12, backgroundColor: "#059669", color: "white", padding: 12,
-                  borderRadius: 8, border: "none", fontWeight: 700, fontSize: 15, cursor: "pointer",
-                }}
+                style={{ marginTop: 12, backgroundColor: "#059669", color: "white", padding: 12, borderRadius: 8, border: "none", fontWeight: 700, fontSize: 15, cursor: "pointer" }}
               >
                 💾 確認無誤，存入我的原料庫
               </button>
@@ -723,52 +698,32 @@ const handleSyncTfdaDatabase = async () => {
       {/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
       {activeTab === "recipe" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
-          {/* 1. 產品基本規格與整鍋製程設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <h2 style={{ margin: "0 0 12px", fontSize: 15, color: "#1E3A8A" }}>1. 產品規格與製程設定</h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700 }}>產品名稱</label>
-                <input
-                  type="text"
-                  value={productTitle}
-                  onChange={(e) => setProductTitle(e.target.value)}
-                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                />
+                <input type="text" value={productTitle} onChange={(e) => setProductTitle(e.target.value)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>整鍋過油用油種類</label>
-                  <select
-                    value={cookingOilId}
-                    onChange={(e) => setCookingOilId(e.target.value)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13 }}
-                  >
+                  <select value={cookingOilId} onChange={(e) => setCookingOilId(e.target.value)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13 }}>
                     <option value="soy_oil">大豆沙拉油</option>
                     <option value="lard">精緻豬油</option>
                   </select>
                 </div>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>湯汁熬煮蒸發水分 (g)</label>
-                  <input
-                    type="number"
-                    value={potEvapLoss}
-                    onChange={(e) => setPotEvapLoss(parseFloat(e.target.value) || 0)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                  />
+                  <input type="number" value={potEvapLoss} onChange={(e) => setPotEvapLoss(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
                 </div>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>本包裝含份數</label>
-                  <input
-                    type="number"
-                    value={servings}
-                    onChange={(e) => setServings(parseInt(e.target.value) || 1)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                  />
+                  <input type="number" value={servings} onChange={(e) => setServings(parseInt(e.target.value) || 1)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
                 </div>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>實際秤重覆蓋 (選填 g)</label>
@@ -776,38 +731,26 @@ const handleSyncTfdaDatabase = async () => {
                     type="number"
                     value={manualCookedWeight ?? ""}
                     placeholder={`自動推算 ${labelResult.estimatedTotalCookedWeight}g`}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setManualCookedWeight(v === "" ? null : parseFloat(v) || 0);
-                    }}
+                    onChange={(e) => setManualCookedWeight(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
                     style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #2563EB", backgroundColor: "#EFF6FF", boxSizing: "border-box" }}
                   />
                 </div>
               </div>
 
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", marginTop: 4 }}>
-                <input
-                  type="checkbox"
-                  checked={showSolidWeight}
-                  onChange={(e) => setShowSolidWeight(e.target.checked)}
-                  style={{ width: 16, height: 16 }}
-                />
+                <input type="checkbox" checked={showSolidWeight} onChange={(e) => setShowSolidWeight(e.target.checked)} style={{ width: 16, height: 16 }} />
                 標籤顯示「固形物：{labelResult.finalSolidWeight} 公克」（由下方勾選自動加總）
               </label>
             </div>
           </div>
 
-          {/* 2. 投入原料與「烹調工藝自動帶入」（濃縮 Excel 8 欄精華） */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>2. 投入原料與烹調工藝</h2>
                 <span style={{ fontSize: 11, color: "#6B7280" }}>選擇工藝自動帶入失水率、吸油率與固形物</span>
               </div>
-              <button
-                onClick={addRow}
-                style={{ backgroundColor: "#2563EB", color: "white", border: "none", padding: "8px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700 }}
-              >
+              <button onClick={addRow} style={{ backgroundColor: "#2563EB", color: "white", border: "none", padding: "8px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700 }}>
                 + 新增原料
               </button>
             </div>
@@ -821,32 +764,13 @@ const handleSyncTfdaDatabase = async () => {
                 return (
                   <div
                     key={r.uid}
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      border: "1px solid #E5E7EB",
-                      backgroundColor: currentIng?.isCustom ? "#FFFBEB" : "#F9FAFB",
-                    }}
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: currentIng?.isCustom ? "#FFFBEB" : "#F9FAFB" }}
                   >
-                    {/* 第一行：搜尋選原料 ＋ 生重輸入 ＋ 刪除 */}
                     <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                       <button
                         type="button"
                         onClick={() => openIngredientPicker(r.uid)}
-                        style={{
-                          flex: 2,
-                          padding: "8px 10px",
-                          borderRadius: 6,
-                          border: "1px solid #D1D5DB",
-                          backgroundColor: "white",
-                          textAlign: "left",
-                          fontSize: 13,
-                          fontWeight: 700,
-                          color: "#111827",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
+                        style={{ flex: 2, padding: "8px 10px", borderRadius: 6, border: "1px solid #D1D5DB", backgroundColor: "white", textAlign: "left", fontSize: 13, fontWeight: 700, color: "#111827", display: "flex", justifyContent: "space-between", alignItems: "center" }}
                       >
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {currentIng ? (currentIng.isCustom ? `★ ${currentIng.name}` : currentIng.name) : "請選擇原料"}
@@ -858,23 +782,17 @@ const handleSyncTfdaDatabase = async () => {
                         <input
                           type="number"
                           value={r.weight}
-                          onChange={(e) =>
-                            setRows(rows.map((item) => (item.uid === r.uid ? { ...item, weight: parseFloat(e.target.value) || 0 } : item)))
-                          }
+                          onChange={(e) => setRows(rows.map((item) => (item.uid === r.uid ? { ...item, weight: parseFloat(e.target.value) || 0 } : item)))}
                           style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 13, textAlign: "right" }}
                         />
                         <span style={{ fontSize: 12, color: "#4B5563" }}>g</span>
                       </div>
 
-                      <button
-                        onClick={() => removeRow(r.uid)}
-                        style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 10px", fontWeight: 700 }}
-                      >
+                      <button onClick={() => removeRow(r.uid)} style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 10px", fontWeight: 700 }}>
                         ✕
                       </button>
                     </div>
 
-                    {/* 第二行：烹調工藝下拉選單 ＋ 計入固形物勾選 */}
                     <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                       <select
                         value={r.methodId}
@@ -882,9 +800,7 @@ const handleSyncTfdaDatabase = async () => {
                         style={{ flex: 2, padding: "6px 8px", borderRadius: 6, border: "1px solid #CBD5E1", fontSize: 12, backgroundColor: "white" }}
                       >
                         {COOKING_METHODS.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
+                          <option key={m.id} value={m.id}>{m.label}</option>
                         ))}
                       </select>
 
@@ -892,19 +808,14 @@ const handleSyncTfdaDatabase = async () => {
                         <input
                           type="checkbox"
                           checked={r.isSolid}
-                          onChange={(e) =>
-                            setRows(rows.map((item) => (item.uid === r.uid ? { ...item, isSolid: e.target.checked } : item)))
-                          }
+                          onChange={(e) => setRows(rows.map((item) => (item.uid === r.uid ? { ...item, isSolid: e.target.checked } : item)))}
                         />
                         計入固形物
                       </label>
                     </div>
 
-                    {/* 第三行：自動推算結果透明提示（免手動改寫公式） */}
                     <div style={{ marginTop: 6, fontSize: 11, color: "#4B5563", display: "flex", justifyContent: "space-between" }}>
-                      <span>
-                        失水 {r.waterLossRate}% | 吸油 {r.oilAbsorbRate}% {rowOil > 0 ? `(+${rowOil}g油)` : ""}
-                      </span>
+                      <span>失水 {r.waterLossRate}% | 吸油 {r.oilAbsorbRate}% {rowOil > 0 ? `(+${rowOil}g油)` : ""}</span>
                       <span style={{ fontWeight: 700, color: "#1E3A8A" }}>預估熟重：{rowCooked}g</span>
                     </div>
                   </div>
@@ -912,7 +823,6 @@ const handleSyncTfdaDatabase = async () => {
               })}
             </div>
 
-            {/* 整鍋彙整統計列 */}
             <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
               <div><strong>📊 系統自動推算彙整：</strong></div>
               <div>• 總投入生重：{labelResult.totalRawWeight} g（含總吸油 +{labelResult.totalAbsorbedOilWeight} g）</div>
@@ -920,7 +830,6 @@ const handleSyncTfdaDatabase = async () => {
             </div>
           </div>
 
-          {/* 3. 台灣食安法標籤即時預覽 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>3. 台灣食安法標籤即時預覽</h2>
 
@@ -942,9 +851,7 @@ const handleSyncTfdaDatabase = async () => {
               <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 10, border: "1.5px solid black" }}>
                 <thead>
                   <tr>
-                    <th colSpan={3} style={{ borderBottom: "1px solid black", padding: 4, fontSize: 14 }}>
-                      營養標示
-                    </th>
+                    <th colSpan={3} style={{ borderBottom: "1px solid black", padding: 4, fontSize: 14 }}>營養標示</th>
                   </tr>
                   <tr>
                     <td colSpan={3} style={{ borderBottom: "1.5px solid black", padding: "4px 6px" }}>
@@ -1009,35 +916,16 @@ const handleSyncTfdaDatabase = async () => {
       {/* ================= 可搜尋原料選擇彈窗 (Modal) ================= */}
       {pickerOpen && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(0,0,0,0.5)",
-            zIndex: 50,
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "flex-end",
-          }}
+          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", zIndex: 50, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}
           onClick={() => setPickerOpen(false)}
         >
           <div
-            style={{
-              backgroundColor: "white",
-              borderTopLeftRadius: 16,
-              borderTopRightRadius: 16,
-              maxHeight: "80vh",
-              display: "flex",
-              flexDirection: "column",
-              padding: 16,
-            }}
+            style={{ backgroundColor: "white", borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: "82vh", display: "flex", flexDirection: "column", padding: 16 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
               <strong style={{ fontSize: 16, color: "#1E3A8A" }}>選擇原料 / AI 自訂調味料</strong>
-              <button
-                onClick={() => setPickerOpen(false)}
-                style={{ backgroundColor: "#F3F4F6", border: "none", borderRadius: 6, padding: "4px 10px", fontWeight: 700 }}
-              >
+              <button onClick={() => setPickerOpen(false)} style={{ backgroundColor: "#F3F4F6", border: "none", borderRadius: 6, padding: "4px 10px", fontWeight: 700 }}>
                 關閉
               </button>
             </div>
@@ -1047,31 +935,30 @@ const handleSyncTfdaDatabase = async () => {
               autoFocus
               value={searchKeyword}
               onChange={(e) => setSearchKeyword(e.target.value)}
-              placeholder="🔍 輸入關鍵字搜尋（例如：寶礦力、醬油、牛）..."
-              style={{
-                width: "100%",
-                padding: "10px 12px",
-                borderRadius: 8,
-                border: "1.5px solid #2563EB",
-                fontSize: 14,
-                marginBottom: 12,
-                boxSizing: "border-box",
-              }}
+              placeholder="🔍 輸入關鍵字搜尋（例如：豬五花、醬油、洋蔥）..."
+              style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1.5px solid #2563EB", fontSize: 14, marginBottom: 8, boxSizing: "border-box" }}
             />
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, padding: "6px 10px", backgroundColor: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0" }}>
-  <span style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
-    {tfdaCount > 0 ? `✅ 已載入食藥署 ${tfdaCount} 筆食材` : "尚未載入食藥署 2,200+ 筆食材庫"}
-  </span>
-  <button
-    type="button"
-    onClick={handleSyncTfdaDatabase}
-    disabled={tfdaLoading}
-    style={{ backgroundColor: "#16A34A", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
-  >
-    {tfdaLoading ? "⏳ 下載中..." : tfdaCount > 0 ? "🔄 重新同步" : "⬇️ 一鍵匯入食藥署庫"}
-  </button>
-</div>
+            {/* 食藥署資料庫雙軌匯入工具列 */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 10, padding: "6px 10px", backgroundColor: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0", flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
+                {tfdaCount > 0 ? `✅ 已載入食藥署 ${tfdaCount} 筆食材` : "尚未載入食藥署食材庫"}
+              </span>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={handleSyncTfdaDatabase}
+                  disabled={tfdaLoading}
+                  style={{ backgroundColor: "#16A34A", color: "white", border: "none", borderRadius: 6, padding: "5px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                >
+                  {tfdaLoading ? "⏳ 載入中..." : "⚡ 載入精選庫"}
+                </button>
+                <label style={{ backgroundColor: "#0284C7", color: "white", borderRadius: 6, padding: "5px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
+                  📂 匯入官方JSON(2200筆)
+                  <input type="file" accept=".json,application/json" onChange={handleImportGovFile} style={{ display: "none" }} />
+                </label>
+              </div>
+            </div>
 
             <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
               {filteredCustom.length > 0 && (
@@ -1083,14 +970,7 @@ const handleSyncTfdaDatabase = async () => {
                     <button
                       key={item.id}
                       onClick={() => handleSelectIngredient(item.id)}
-                      style={{
-                        padding: "10px 12px",
-                        borderRadius: 8,
-                        border: "1px solid #FDE68A",
-                        backgroundColor: "#FFFBEB",
-                        textAlign: "left",
-                        cursor: "pointer",
-                      }}
+                      style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #FDE68A", backgroundColor: "#FFFBEB", textAlign: "left", cursor: "pointer" }}
                     >
                       <div style={{ fontWeight: 700, fontSize: 14, color: "#92400E" }}>★ {item.name}</div>
                       <div style={{ fontSize: 11, color: "#78350F", marginTop: 2 }}>
@@ -1102,20 +982,13 @@ const handleSyncTfdaDatabase = async () => {
               )}
 
               <div style={{ fontSize: 12, fontWeight: 700, color: "#4B5563", marginTop: 8 }}>
-                📦 內建基礎食材庫 ({filteredDefault.length})
+                📦 食材資料庫 ({filteredDefault.length} 筆{filteredDefault.length > 60 ? "，顯示前 60 筆" : ""})
               </div>
               {filteredDefault.slice(0, 60).map((item) => (
                 <button
                   key={item.id}
                   onClick={() => handleSelectIngredient(item.id)}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 8,
-                    border: "1px solid #E5E7EB",
-                    backgroundColor: "white",
-                    textAlign: "left",
-                    cursor: "pointer",
-                  }}
+                  style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "white", textAlign: "left", cursor: "pointer" }}
                 >
                   <div style={{ fontWeight: 700, fontSize: 14, color: "#111827" }}>{item.name}</div>
                   <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>
