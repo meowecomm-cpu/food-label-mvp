@@ -329,6 +329,9 @@ export default function FoodLabelMobileApp() {
   const [labelLayout, setLabelLayout] = useState<"split_compact" | "small_horizontal" | "vertical_standard">("split_compact");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
   const [logoHeight, setLogoHeight] = useState<number>(28);
+  const [logoCropSrc, setLogoCropSrc] = useState<string | null>(null);
+  const [cropBox, setCropBox] = useState({ left: 10, right: 10, top: 20, bottom: 20 });
+  const [logoAutoClean, setLogoAutoClean] = useState<boolean>(true);
   const [codeType, setCodeType] = useState<"none" | "barcode" | "qrcode">("barcode");
   const [barcodeValue, setBarcodeValue] = useState<string>("471000000001");
   const [qrValue, setQrValue] = useState<string>("https://line.me");
@@ -358,24 +361,65 @@ export default function FoodLabelMobileApp() {
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
   }, []);
 
-  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const blob = await compressImage(file, 360, true);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64 = reader.result as string;
-        setCompanyLogo(base64);
-        localStorage.setItem("company_logo_v1", base64);
-      };
-      reader.readAsDataURL(blob);
-    } catch {
-      alert("LOGO 圖片載入失敗，請重試");
-    } finally {
-      e.target.value = "";
-    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setLogoCropSrc(reader.result as string);
+      setCropBox({ left: 10, right: 10, top: 20, bottom: 20 });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
   };
+
+  const handleConfirmLogoCrop = () => {
+    if (!logoCropSrc) return;
+    const img = new Image();
+    img.src = logoCropSrc;
+    img.onload = () => {
+      const sx = Math.round((img.width * cropBox.left) / 100);
+      const sy = Math.round((img.height * cropBox.top) / 100);
+      const sw = Math.max(10, Math.round((img.width * (100 - cropBox.left - cropBox.right)) / 100));
+      const sh = Math.max(10, Math.round((img.height * (100 - cropBox.top - cropBox.bottom)) / 100));
+
+      const maxOutW = 360;
+      const scale = sw > maxOutW ? maxOutW / sw : 1;
+      const outW = Math.round(sw * scale);
+      const outH = Math.round(sh * scale);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+
+      // 若勾選「自動白底去背並轉純黑銳利化」，把相機拍到的灰色紙張底色變透明
+      if (logoAutoClean) {
+        const imgData = ctx.getImageData(0, 0, outW, outH);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          if (lum > 185) {
+            d[i + 3] = 0; // 淺色紙張背景轉完全透明
+          } else {
+            d[i] = 0;
+            d[i + 1] = 0;
+            d[i + 2] = 0;
+            d[i + 3] = 255; // 深色線條轉純黑印刷色
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      const base64 = canvas.toDataURL("image/png");
+      setCompanyLogo(base64);
+      localStorage.setItem("company_logo_v1", base64);
+      setLogoCropSrc(null);
+    };
+  };
+
 
   const handleRemoveLogo = () => {
     setCompanyLogo(null);
