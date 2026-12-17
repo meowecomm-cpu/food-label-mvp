@@ -878,16 +878,6 @@ export default function FoodLabelMobileApp() {
     return <OfflineQrCodeSvg value={qrValue} size={compact ? 54 : 72} />;
   };
 
-    const size = compact ? 52 : 70;
-    const qrUrl = `https://qrserver.com{size * 2}x${size * 2}&margin=2&data=${encodeURIComponent(qrValue || "https://line.me")}`;
-    return (
-      <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center" }}>
-        <img src={qrUrl} alt="QR Code" width={size} height={size} style={{ display: "block", border: "1px solid #E5E7EB" }} />
-        <span style={{ fontSize: 8, color: "#374151", marginTop: 1 }}>掃碼了解更多</span>
-      </div>
-    );
-  };
-
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
       <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: 16, textAlign: "center" }}>
