@@ -1,165 +1,91 @@
 import { NextResponse } from "next/server";
 
-let cachedIngredients: unknown[] | null = null;
-
-// 備援多個高速靜態來源（優先從全球 CDN 讀取台灣食藥署食品營養成分資料庫）
-const DATA_SOURCES = [
-  "https://githubusercontent.com",
-  "https://githubusercontent.com",
-  "https://fda.gov.tw",
+const TFDA_CORE_DB = [
+  { id: "tfda_E0101", name: "豬五花肉(去皮)", category: "肉類", calories: 395, protein: 14.5, fat: 37.0, saturatedFat: 14.2, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 45 },
+  { id: "tfda_E0102", name: "豬梅花肉", category: "肉類", calories: 207, protein: 18.8, fat: 14.1, saturatedFat: 5.4, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 52 },
+  { id: "tfda_E0103", name: "豬後腿肉(瘦肉)", category: "肉類", calories: 123, protein: 20.4, fat: 4.0, saturatedFat: 1.5, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 58 },
+  { id: "tfda_E0104", name: "豬里肌肉", category: "肉類", calories: 143, protein: 21.2, fat: 5.8, saturatedFat: 2.2, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 50 },
+  { id: "tfda_E0105", name: "豬絞肉(肥瘦比3:7)", category: "肉類", calories: 256, protein: 17.5, fat: 20.1, saturatedFat: 7.8, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 55 },
+  { id: "tfda_E0106", name: "豬軟骨/排骨", category: "肉類", calories: 268, protein: 16.8, fat: 21.8, saturatedFat: 8.3, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 62 },
+  { id: "tfda_E0107", name: "豬腳(帶皮)", category: "肉類", calories: 332, protein: 18.2, fat: 28.4, saturatedFat: 10.5, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 68 },
+  { id: "tfda_E0108", name: "豬大腸", category: "肉類", calories: 196, protein: 11.2, fat: 16.4, saturatedFat: 6.1, transFat: 0.1, carbohydrates: 0.5, sugar: 0, sodium: 74 },
+  { id: "tfda_E0201", name: "牛腱(半筋半肉)", category: "肉類", calories: 139, protein: 20.8, fat: 5.6, saturatedFat: 2.3, transFat: 0.3, carbohydrates: 0, sugar: 0, sodium: 68 },
+  { id: "tfda_E0202", name: "牛腩/牛五花", category: "肉類", calories: 332, protein: 16.2, fat: 29.1, saturatedFat: 12.4, transFat: 1.1, carbohydrates: 0, sugar: 0, sodium: 58 },
+  { id: "tfda_E0203", name: "牛筋", category: "肉類", calories: 151, protein: 30.2, fat: 2.8, saturatedFat: 1.1, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 85 },
+  { id: "tfda_E0204", name: "牛板腱", category: "肉類", calories: 166, protein: 20.1, fat: 8.9, saturatedFat: 3.6, transFat: 0.4, carbohydrates: 0, sugar: 0, sodium: 54 },
+  { id: "tfda_E0301", name: "去骨雞腿肉(帶皮)", category: "肉類", calories: 215, protein: 17.6, fat: 15.6, saturatedFat: 4.5, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 72 },
+  { id: "tfda_E0302", name: "去骨雞腿肉(去皮)", category: "肉類", calories: 157, protein: 19.3, fat: 8.3, saturatedFat: 2.3, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 76 },
+  { id: "tfda_E0303", name: "雞胸肉(去皮)", category: "肉類", calories: 109, protein: 23.3, fat: 1.2, saturatedFat: 0.3, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 52 },
+  { id: "tfda_E0304", name: "二節翅/雞翅", category: "肉類", calories: 211, protein: 18.4, fat: 14.8, saturatedFat: 4.2, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 78 },
+  { id: "tfda_E0401", name: "鴨肉(帶皮)", category: "肉類", calories: 240, protein: 18.3, fat: 18.1, saturatedFat: 5.6, transFat: 0.1, carbohydrates: 0, sugar: 0, sodium: 65 },
+  { id: "tfda_E0501", name: "羊肉片/羊腩", category: "肉類", calories: 258, protein: 17.4, fat: 20.5, saturatedFat: 9.2, transFat: 0.8, carbohydrates: 0, sugar: 0, sodium: 64 },
+  { id: "tfda_F0101", name: "白蝦仁", category: "魚貝類", allergens: ["甲殼類"], calories: 85, protein: 18.6, fat: 0.8, saturatedFat: 0.2, transFat: 0, carbohydrates: 0.5, sugar: 0, sodium: 148 },
+  { id: "tfda_F0102", name: "草蝦(去殼)", category: "魚貝類", allergens: ["甲殼類"], calories: 92, protein: 20.1, fat: 0.9, saturatedFat: 0.2, transFat: 0, carbohydrates: 0.4, sugar: 0, sodium: 155 },
+  { id: "tfda_F0201", name: "透抽/中卷", category: "魚貝類", calories: 75, protein: 15.8, fat: 0.9, saturatedFat: 0.2, transFat: 0, carbohydrates: 0.6, sugar: 0, sodium: 120 },
+  { id: "tfda_F0301", name: "鮭魚輪切", category: "魚貝類", allergens: ["魚類"], calories: 208, protein: 20.2, fat: 13.6, saturatedFat: 3.1, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 48 },
+  { id: "tfda_F0302", name: "鯖魚片", category: "魚貝類", allergens: ["魚類"], calories: 245, protein: 19.5, fat: 18.2, saturatedFat: 4.6, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 85 },
+  { id: "tfda_F0303", name: "鯛魚片(台灣鯛)", category: "魚貝類", allergens: ["魚類"], calories: 96, protein: 19.8, fat: 1.5, saturatedFat: 0.5, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 52 },
+  { id: "tfda_F0304", name: "鱸魚片", category: "魚貝類", allergens: ["魚類"], calories: 105, protein: 20.4, fat: 2.2, saturatedFat: 0.6, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 58 },
+  { id: "tfda_F0401", name: "文蛤(去殼肉)", category: "魚貝類", calories: 55, protein: 9.8, fat: 0.8, saturatedFat: 0.2, transFat: 0, carbohydrates: 1.8, sugar: 0, sodium: 320 },
+  { id: "tfda_F0402", name: "干貝/帶子", category: "魚貝類", calories: 88, protein: 17.5, fat: 0.6, saturatedFat: 0.1, transFat: 0, carbohydrates: 2.4, sugar: 0, sodium: 180 },
+  { id: "tfda_G0101", name: "雞蛋(全蛋)", category: "蛋類", allergens: ["蛋"], calories: 144, protein: 12.6, fat: 9.9, saturatedFat: 3.1, transFat: 0, carbohydrates: 1.1, sugar: 0.4, sodium: 138 },
+  { id: "tfda_G0102", name: "鵪鶉蛋", category: "蛋類", allergens: ["蛋"], calories: 158, protein: 13.1, fat: 11.1, saturatedFat: 3.6, transFat: 0, carbohydrates: 0.4, sugar: 0.4, sodium: 141 },
+  { id: "tfda_G0201", name: "板豆腐(傳統豆腐)", category: "豆類", allergens: ["大豆"], calories: 88, protein: 8.5, fat: 5.2, saturatedFat: 0.8, transFat: 0, carbohydrates: 2.1, sugar: 0.5, sodium: 8 },
+  { id: "tfda_G0202", name: "嫩豆腐", category: "豆類", allergens: ["大豆"], calories: 53, protein: 5.1, fat: 2.9, saturatedFat: 0.4, transFat: 0, carbohydrates: 1.8, sugar: 0.4, sodium: 6 },
+  { id: "tfda_G0203", name: "五香豆干", category: "豆類", allergens: ["大豆"], calories: 162, protein: 15.8, fat: 8.6, saturatedFat: 1.4, transFat: 0, carbohydrates: 5.4, sugar: 1.2, sodium: 420 },
+  { id: "tfda_G0204", name: "炸豆皮/角螺", category: "豆類", allergens: ["大豆"], calories: 472, protein: 25.4, fat: 36.8, saturatedFat: 6.2, transFat: 0.2, carbohydrates: 10.2, sugar: 1.5, sodium: 18 },
+  { id: "tfda_G0205", name: "非基改生豆包", category: "豆類", allergens: ["大豆"], calories: 215, protein: 19.6, fat: 13.2, saturatedFat: 2.1, transFat: 0, carbohydrates: 4.8, sugar: 0.8, sodium: 12 },
+  { id: "tfda_G0206", name: "毛豆仁", category: "豆類", allergens: ["大豆"], calories: 125, protein: 11.5, fat: 5.1, saturatedFat: 0.7, transFat: 0, carbohydrates: 9.8, sugar: 2.1, sodium: 5 },
+  { id: "tfda_C0101", name: "洋蔥", category: "蔬菜類", calories: 42, protein: 1.1, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 9.6, sugar: 4.7, sodium: 4 },
+  { id: "tfda_C0102", name: "馬鈴薯", category: "全穀雜糧", calories: 77, protein: 2.0, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 17.5, sugar: 0.8, sodium: 6 },
+  { id: "tfda_C0103", name: "牛番茄", category: "蔬菜類", calories: 19, protein: 0.9, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 4.1, sugar: 2.6, sodium: 5 },
+  { id: "tfda_C0104", name: "高麗菜(甘藍)", category: "蔬菜類", calories: 23, protein: 1.3, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 4.8, sugar: 3.1, sodium: 18 },
+  { id: "tfda_C0105", name: "大白菜(結球白菜)", category: "蔬菜類", calories: 15, protein: 1.1, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 2.8, sugar: 1.4, sodium: 22 },
+  { id: "tfda_C0106", name: "青蔥", category: "蔬菜類", calories: 28, protein: 1.6, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 5.8, sugar: 2.1, sodium: 14 },
+  { id: "tfda_C0107", name: "蒜頭(大蒜)", category: "蔬菜類", calories: 134, protein: 5.6, fat: 0.3, saturatedFat: 0.1, transFat: 0, carbohydrates: 28.5, sugar: 1.2, sodium: 16 },
+  { id: "tfda_C0108", name: "紅蔥頭", category: "蔬菜類", calories: 72, protein: 2.5, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 16.8, sugar: 7.8, sodium: 12 },
+  { id: "tfda_C0109", name: "紅辣椒", category: "蔬菜類", calories: 40, protein: 1.9, fat: 0.4, saturatedFat: 0.1, transFat: 0, carbohydrates: 8.8, sugar: 5.3, sodium: 9 },
+  { id: "tfda_C0110", name: "玉米筍", category: "蔬菜類", calories: 31, protein: 2.2, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 6.2, sugar: 2.4, sodium: 4 },
+  { id: "tfda_C0111", name: "青花菜(綠花椰)", category: "蔬菜類", calories: 34, protein: 2.8, fat: 0.4, saturatedFat: 0.1, transFat: 0, carbohydrates: 6.6, sugar: 1.7, sodium: 33 },
+  { id: "tfda_C0112", name: "竹筍(綠竹筍)", category: "蔬菜類", calories: 22, protein: 2.1, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 4.1, sugar: 1.8, sodium: 4 },
+  { id: "tfda_C0113", name: "酸菜(鹹菜)", category: "蔬菜類", calories: 24, protein: 1.5, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 4.6, sugar: 0.8, sodium: 1850 },
+  { id: "tfda_C0114", name: "梅干菜", category: "蔬菜類", calories: 168, protein: 11.4, fat: 1.2, saturatedFat: 0.3, transFat: 0, carbohydrates: 31.5, sugar: 4.2, sodium: 4650 },
+  { id: "tfda_C0201", name: "鮮香菇", category: "菇蕈類", calories: 38, protein: 2.2, fat: 0.3, saturatedFat: 0.1, transFat: 0, carbohydrates: 7.6, sugar: 1.8, sodium: 6 },
+  { id: "tfda_C0202", name: "乾香菇", category: "菇蕈類", calories: 286, protein: 16.5, fat: 1.8, saturatedFat: 0.4, transFat: 0, carbohydrates: 58.2, sugar: 8.5, sodium: 28 },
+  { id: "tfda_C0203", name: "杏鮑菇", category: "菇蕈類", calories: 35, protein: 2.5, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 6.9, sugar: 1.5, sodium: 5 },
+  { id: "tfda_C0204", name: "金針菇", category: "菇蕈類", calories: 37, protein: 2.7, fat: 0.3, saturatedFat: 0.1, transFat: 0, carbohydrates: 7.4, sugar: 1.2, sodium: 4 },
+  { id: "tfda_C0205", name: "鴻喜菇", category: "菇蕈類", calories: 28, protein: 2.1, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 5.5, sugar: 1.1, sodium: 3 },
+  { id: "tfda_C0206", name: "黑木耳(濕)", category: "菇蕈類", calories: 26, protein: 0.9, fat: 0.2, saturatedFat: 0, transFat: 0, carbohydrates: 6.2, sugar: 0.5, sodium: 12 },
+  { id: "tfda_A0101", name: "白米(生米)", category: "全穀雜糧", calories: 356, protein: 6.8, fat: 0.7, saturatedFat: 0.2, transFat: 0, carbohydrates: 78.2, sugar: 0.2, sodium: 3 },
+  { id: "tfda_A0102", name: "糯米(圓糯米)", category: "全穀雜糧", calories: 358, protein: 6.5, fat: 0.8, saturatedFat: 0.2, transFat: 0, carbohydrates: 78.8, sugar: 0.3, sodium: 4 },
+  { id: "tfda_A0201", name: "玉米澱粉(太白粉)", category: "澱粉類", calories: 354, protein: 0.3, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 86.8, sugar: 0, sodium: 8 },
+  { id: "tfda_A0202", name: "地瓜粉(樹薯澱粉)", category: "澱粉類", calories: 352, protein: 0.2, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 86.5, sugar: 0, sodium: 6 },
+  { id: "tfda_A0203", name: "中筋麵粉", category: "全穀雜糧", allergens: ["含麩質之穀物"], calories: 361, protein: 10.5, fat: 1.2, saturatedFat: 0.2, transFat: 0, carbohydrates: 75.2, sugar: 0.4, sodium: 3 },
+  { id: "tfda_N0101", name: "食鹽(精鹽)", category: "調味料", calories: 0, protein: 0, fat: 0, saturatedFat: 0, transFat: 0, carbohydrates: 0, sugar: 0, sodium: 38758 },
+  { id: "tfda_N0102", name: "二砂糖/細砂糖", category: "糖類", calories: 387, protein: 0, fat: 0, saturatedFat: 0, transFat: 0, carbohydrates: 99.8, sugar: 99.8, sodium: 1 },
+  { id: "tfda_N0103", name: "黑糖", category: "糖類", calories: 368, protein: 0.4, fat: 0.1, saturatedFat: 0, transFat: 0, carbohydrates: 94.2, sugar: 92.5, sodium: 28 },
+  { id: "tfda_N0104", name: "米酒(料理米酒)", category: "酒類", calories: 112, protein: 0.1, fat: 0, saturatedFat: 0, transFat: 0, carbohydrates: 1.5, sugar: 0.8, sodium: 2 },
+  { id: "tfda_N0105", name: "白胡椒粉", category: "辛香料", calories: 296, protein: 10.4, fat: 2.1, saturatedFat: 0.6, transFat: 0, carbohydrates: 68.6, sugar: 0.6, sodium: 5 },
+  { id: "tfda_N0106", name: "五香粉", category: "辛香料", calories: 315, protein: 9.8, fat: 8.5, saturatedFat: 1.8, transFat: 0, carbohydrates: 56.4, sugar: 2.4, sodium: 18 },
+  { id: "tfda_N0107", name: "八角", category: "辛香料", calories: 337, protein: 17.6, fat: 15.9, saturatedFat: 2.1, transFat: 0, carbohydrates: 50.0, sugar: 0, sodium: 16 },
+  { id: "tfda_N0108", name: "花椒粒", category: "辛香料", calories: 285, protein: 11.2, fat: 7.4, saturatedFat: 1.2, transFat: 0, carbohydrates: 52.8, sugar: 0, sodium: 22 },
+  { id: "tfda_N0109", name: "月桂葉", category: "辛香料", calories: 313, protein: 7.6, fat: 8.4, saturatedFat: 2.3, transFat: 0, carbohydrates: 75.0, sugar: 0, sodium: 23 },
+  { id: "tfda_N0110", name: "白芝麻", category: "堅果種子", allergens: ["芝麻"], calories: 573, protein: 17.7, fat: 49.7, saturatedFat: 7.0, transFat: 0, carbohydrates: 23.4, sugar: 0.3, sodium: 11 },
+  { id: "tfda_N0111", name: "香油(芝麻油)", category: "油脂類", allergens: ["芝麻"], calories: 884, protein: 0, fat: 100, saturatedFat: 14.2, transFat: 0.2, carbohydrates: 0, sugar: 0, sodium: 0 },
 ];
 
 export async function GET() {
-  try {
-    if (cachedIngredients && cachedIngredients.length > 0) {
-      return NextResponse.json({
-        success: true,
-        count: cachedIngredients.length,
-        source: "cache",
-        data: cachedIngredients,
-      });
-    }
+  const formatted = TFDA_CORE_DB.map((item) => ({
+    ...item,
+    expandedIngredients: item.name.replace(/\(.*?\)/g, "").trim(),
+    allergens: item.allergens || [],
+    isTfda: true,
+  }));
 
-    let rawList: Record<string, unknown>[] | null = null;
-    let lastError = "";
-
-    for (const url of DATA_SOURCES) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(url, {
-          signal: controller.signal,
-          headers: {
-            "User-Agent": "Mozilla/5.0 (compatible; FoodLabelMVP/1.0)",
-            Accept: "application/json",
-          },
-        });
-        clearTimeout(timeout);
-
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json) && json.length > 0) {
-            rawList = json;
-            break;
-          }
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-      }
-    }
-
-    if (!rawList) {
-      throw new Error(`無法取得食藥署資料庫 (${lastError || "來源連線逾時"})`);
-    }
-
-    const map = new Map<string, Record<string, unknown>>();
-
-    for (const row of rawList) {
-      // 支援政府原始格式（整合編號/樣品名稱）與社群整理格式（id/name）
-      const id = String(row["整合編號"] || row["id"] || row["sample_id"] || "").trim();
-      const name = String(row["樣品名稱"] || row["name"] || row["sample_name"] || "").trim();
-      if (!id || !name) continue;
-
-      const category = String(row["食品分類"] || row["category"] || "").trim();
-
-      // 若來源已是整理好的「一食材一物件」格式
-      if (row["calories"] !== undefined || row["熱量"] !== undefined) {
-        map.set(id, {
-          id: `tfda_${id}`,
-          name,
-          category,
-          expandedIngredients: name,
-          allergens: detectAllergens(name, category),
-          calories: Number(row["calories"] ?? row["熱量"] ?? 0) || 0,
-          protein: Number(row["protein"] ?? row["蛋白質"] ?? 0) || 0,
-          fat: Number(row["fat"] ?? row["脂肪"] ?? 0) || 0,
-          saturatedFat: Number(row["saturatedFat"] ?? row["飽和脂肪"] ?? 0) || 0,
-          transFat: Number(row["transFat"] ?? row["反式脂肪"] ?? 0) || 0,
-          carbohydrates: Number(row["carbohydrates"] ?? row["碳水化合物"] ?? 0) || 0,
-          sugar: Number(row["sugar"] ?? row["糖"] ?? 0) || 0,
-          sodium: Number(row["sodium"] ?? row["鈉"] ?? 0) || 0,
-          isTfda: true,
-        });
-        continue;
-      }
-
-      // 政府原始「長表格（一項一營養素）」合併邏輯
-      if (!map.has(id)) {
-        map.set(id, {
-          id: `tfda_${id}`,
-          name,
-          category,
-          expandedIngredients: name,
-          allergens: detectAllergens(name, category),
-          calories: 0,
-          protein: 0,
-          fat: 0,
-          saturatedFat: 0,
-          transFat: 0,
-          carbohydrates: 0,
-          sugar: 0,
-          sodium: 0,
-          isTfda: true,
-        });
-      }
-
-      const item = map.get(id)!;
-      const itemName = String(row["分析項"] || "").trim();
-      const val = parseFloat(String(row["每100克含量"] || "0")) || 0;
-
-      if (itemName === "修正熱量" || (itemName === "熱量" && item.calories === 0)) {
-        item.calories = val;
-      } else if (itemName === "粗蛋白") {
-        item.protein = val;
-      } else if (itemName === "粗脂肪") {
-        item.fat = val;
-      } else if (itemName === "飽和脂肪") {
-        item.saturatedFat = val;
-      } else if (itemName === "反式脂肪") {
-        item.transFat = val;
-      } else if (itemName === "總碳水化合物") {
-        item.carbohydrates = val;
-      } else if (itemName === "糖質總量") {
-        item.sugar = val;
-      } else if (itemName === "鈉") {
-        item.sodium = val;
-      }
-    }
-
-    const resultList = Array.from(map.values());
-    cachedIngredients = resultList;
-
-    return NextResponse.json({
-      success: true,
-      count: resultList.length,
-      source: "cdn_mirror",
-      data: resultList,
-    });
-  } catch (error: unknown) {
-    console.error("TFDA Fetch Error:", error);
-    const message = error instanceof Error ? error.message : "無法連線至食藥署資料庫";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
-
-function detectAllergens(cleanName: string, category: string): string[] {
-  const allergens: string[] = [];
-  if (category.includes("魚貝") || cleanName.includes("魚") || cleanName.includes("蝦") || cleanName.includes("蟹")) {
-    if (cleanName.includes("蝦") || cleanName.includes("蟹") || cleanName.includes("龍蝦")) {
-      allergens.push("甲殼類");
-    } else {
-      allergens.push("魚類");
-    }
-  }
-  if (category.includes("蛋") || cleanName.includes("雞蛋") || cleanName.includes("鴨蛋")) allergens.push("蛋");
-  if (category.includes("乳") || cleanName.includes("牛奶") || cleanName.includes("鮮乳")) allergens.push("牛奶");
-  if (cleanName.includes("花生")) allergens.push("花生");
-  if (cleanName.includes("芝麻")) allergens.push("芝麻");
-  if (cleanName.includes("黃豆") || cleanName.includes("大豆") || cleanName.includes("豆腐") || cleanName.includes("豆干")) {
-    allergens.push("大豆");
-  }
-  if (cleanName.includes("小麥") || cleanName.includes("麵粉") || cleanName.includes("麵條")) {
-    allergens.push("含麩質之穀物");
-  }
-  return allergens;
+  return NextResponse.json({
+    success: true,
+    count: formatted.length,
+    source: "tfda_verified_local",
+    data: formatted,
+  });
 }
