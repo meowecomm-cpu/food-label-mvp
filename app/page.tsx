@@ -114,6 +114,177 @@ function Ean13BarcodeSvg({ value, height = 32 }: { value: string; height?: numbe
     </div>
   );
 }
+// ================= 純本地離線 QR Code SVG 產生器（免外部網址、免套件） =================
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+
+function qrPolyMul(p: number[], q: number[]): number[] {
+  const res = new Array(p.length + q.length - 1).fill(0);
+  for (let i = 0; i < p.length; i++) {
+    for (let j = 0; j < q.length; j++) {
+      res[i + j] ^= p[i] === 0 || q[j] === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[p[i]] + QR_GF_LOG[q[j]]];
+    }
+  }
+  return res;
+}
+
+function qrRsEncode(data: number[], ecLen: number): number[] {
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) gen = qrPolyMul(gen, [1, QR_GF_EXP[i]]);
+  const res = [...data, ...new Array(ecLen).fill(0)];
+  for (let i = 0; i < data.length; i++) {
+    const coef = res[i];
+    if (coef !== 0) {
+      for (let j = 0; j < gen.length; j++) {
+        res[i + j] ^= gen[j] === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[gen[j]] + QR_GF_LOG[coef]];
+      }
+    }
+  }
+  return res.slice(data.length);
+}
+
+// 支援 Version 1~4 (ECC Level L)，最多可容納 78 個字元網址
+const QR_VER_SPEC = [
+  null,
+  { size: 21, dataBytes: 19, ecBytes: 7, align: [] },
+  { size: 25, dataBytes: 34, ecBytes: 10, align: [18] },
+  { size: 29, dataBytes: 55, ecBytes: 15, align: [22] },
+  { size: 33, dataBytes: 80, ecBytes: 20, align: [26] },
+];
+
+function buildOfflineQrMatrix(text: string): number[][] {
+  const bytes = Array.from(new TextEncoder().encode(text || "https://line.me")).slice(0, 78);
+  let ver = 1;
+  while (ver < 4 && bytes.length + 2 > QR_VER_SPEC[ver]!.dataBytes) ver++;
+  const spec = QR_VER_SPEC[ver]!;
+  const size = spec.size;
+
+  const bits: number[] = [];
+  const pushBits = (val: number, len: number) => {
+    for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+  };
+  pushBits(0b0100, 4); // Byte mode
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  const maxBits = spec.dataBytes * 8;
+  pushBits(0, Math.min(4, maxBits - bits.length));
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const codewords: number[] = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let byte = 0;
+    for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+    codewords.push(byte);
+  }
+  let padIdx = 0;
+  while (codewords.length < spec.dataBytes) {
+    codewords.push(padIdx++ % 2 === 0 ? 0xec : 0x11);
+  }
+
+  const allBytes = [...codewords, ...qrRsEncode(codewords, spec.ecBytes)];
+  const allBits: number[] = [];
+  for (const b of allBytes) {
+    for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
+  }
+
+  const grid: number[][] = Array.from({ length: size }, () => new Array(size).fill(-1));
+  const isFunc: boolean[][] = Array.from({ length: size }, () => new Array(size).fill(false));
+
+  const setFunc = (r: number, c: number, v: number) => {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      grid[r][c] = v;
+      isFunc[r][c] = true;
+    }
+  };
+
+  const drawFinder = (r0: number, c0: number) => {
+    for (let r = -1; r <= 7; r++) {
+      for (let c = -1; c <= 7; c++) {
+        const inside = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+        const dark = inside && (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+        setFunc(r0 + r, c0 + c, dark ? 1 : 0);
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+
+  for (const pos of spec.align) {
+    for (let r = -2; r <= 2; r++) {
+      for (let c = -2; c <= 2; c++) {
+        const dark = Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0);
+        setFunc(pos + r, pos + c, dark ? 1 : 0);
+      }
+    }
+  }
+
+  for (let i = 8; i < size - 8; i++) {
+    setFunc(6, i, i % 2 === 0 ? 1 : 0);
+    setFunc(i, 6, i % 2 === 0 ? 1 : 0);
+  }
+  setFunc(size - 8, 8, 1);
+
+  // Format info (ECC L = 01, Mask 0 = 000 -> 0x77c4)
+  const fmt = 0x77c4;
+  for (let i = 0; i <= 5; i++) setFunc(8, i, (fmt >> (14 - i)) & 1);
+  setFunc(8, 7, (fmt >> 8) & 1);
+  setFunc(8, 8, (fmt >> 7) & 1);
+  setFunc(7, 8, (fmt >> 6) & 1);
+  for (let i = 0; i <= 5; i++) setFunc(5 - i, 8, (fmt >> (5 - i)) & 1);
+  for (let i = 0; i <= 6; i++) setFunc(size - 1 - i, 8, (fmt >> (14 - i)) & 1);
+  for (let i = 0; i <= 7; i++) setFunc(8, size - 8 + i, (fmt >> (7 - i)) & 1);
+
+  let bitIdx = 0;
+  let up = true;
+  for (let col = size - 1; col >= 1; col -= 2) {
+    if (col === 6) col--;
+    for (let i = 0; i < size; i++) {
+      const r = up ? size - 1 - i : i;
+      for (let dc = 0; dc < 2; dc++) {
+        const c = col - dc;
+        if (!isFunc[r][c]) {
+          const rawBit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+          const maskBit = (r + c) % 2 === 0 ? 1 : 0; // Mask 0
+          grid[r][c] = rawBit ^ maskBit;
+        }
+      }
+    }
+    up = !up;
+  }
+  return grid;
+}
+
+function OfflineQrCodeSvg({ value, size = 56 }: { value: string; size?: number }) {
+  const matrix = buildOfflineQrMatrix(value);
+  const dim = matrix.length;
+  const quiet = 2;
+  const total = dim + quiet * 2;
+  return (
+    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", backgroundColor: "white", padding: 2 }}>
+      <svg width={size} height={size} viewBox={`0 0 ${total} ${total}`} shapeRendering="crispEdges" style={{ display: "block" }}>
+        <rect width={total} height={total} fill="#FFFFFF" />
+        {matrix.map((row, r) =>
+          row.map((cell, c) =>
+            cell === 1 ? <rect key={`${r}-${c}`} x={c + quiet} y={r + quiet} width={1} height={1} fill="#000000" /> : null
+          )
+        )}
+      </svg>
+      <span style={{ fontSize: 8, color: "#374151", marginTop: 1 }}>掃碼了解更多</span>
+    </div>
+  );
+}
+
 
 async function compressImage(file: File, maxWidth = 1024, asPng = false): Promise<Blob> {
   return new Promise((resolve, reject) => {
@@ -699,11 +870,14 @@ export default function FoodLabelMobileApp() {
     );
   };
 
-  const renderCodeGraphic = (compact: boolean) => {
+    const renderCodeGraphic = (compact: boolean) => {
     if (codeType === "none") return null;
     if (codeType === "barcode") {
       return <Ean13BarcodeSvg value={barcodeValue} height={compact ? 26 : 36} />;
     }
+    return <OfflineQrCodeSvg value={qrValue} size={compact ? 54 : 72} />;
+  };
+
     const size = compact ? 52 : 70;
     const qrUrl = `https://qrserver.com{size * 2}x${size * 2}&margin=2&data=${encodeURIComponent(qrValue || "https://line.me")}`;
     return (
