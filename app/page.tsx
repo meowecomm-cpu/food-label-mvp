@@ -330,7 +330,7 @@ export default function FoodLabelMobileApp() {
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
   const [logoHeight, setLogoHeight] = useState<number>(28);
   const [logoCropSrc, setLogoCropSrc] = useState<string | null>(null);
-  const [cropBox, setCropBox] = useState({ left: 10, right: 10, top: 20, bottom: 20 });
+  const [cropBox, setCropBox] = useState({ left: 5, right: 5, top: 5, bottom: 5 });
   const [logoAutoClean, setLogoAutoClean] = useState<boolean>(true);
   const [codeType, setCodeType] = useState<"none" | "barcode" | "qrcode">("barcode");
   const [barcodeValue, setBarcodeValue] = useState<string>("471000000001");
@@ -1325,10 +1325,17 @@ export default function FoodLabelMobileApp() {
             </div>
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px", backgroundColor: "#F9FAFB", borderRadius: 8, border: "1px solid #E5E7EB", marginBottom: 10, flexWrap: "wrap" }}>
-              <label style={{ backgroundColor: "#1E3A8A", color: "white", padding: "6px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
-                🏢 {companyLogo ? "更換公司 LOGO" : "上載公司 LOGO"}
-                <input type="file" accept="image/*" onChange={handleUploadLogo} style={{ display: "none" }} />
-              </label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <label style={{ backgroundColor: "#1E3A8A", color: "white", padding: "6px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
+                  📷 拍照 LOGO
+                  <input type="file" accept="image/*" capture="environment" onChange={handleUploadLogo} style={{ display: "none" }} />
+                </label>
+                <label style={{ backgroundColor: "#EFF6FF", color: "#1E3A8A", border: "1px solid #93C5FD", padding: "6px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
+                  🖼️ 選相簿
+                  <input type="file" accept="image/*" onChange={handleUploadLogo} style={{ display: "none" }} />
+                </label>
+              </div>
+
 
               {companyLogo ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1440,7 +1447,7 @@ export default function FoodLabelMobileApp() {
                          <img
                            src={companyLogo}
                            alt="公司 LOGO"
-                           style={{ height: logoHeight, maxWidth: 85, width: "auto", objectFit: "contain", display: "block" }}
+                           style={{ height: logoHeight, maxWidth: 118, width: "auto", objectFit: "contain", display: "block" }}
                          />
                        </div>
                      )}
