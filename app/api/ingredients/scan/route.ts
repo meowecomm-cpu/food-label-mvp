@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type, Schema } from "@google/genai";
 
-// 初始化 Gemini SDK（自動讀取環境變數 GEMINI_API_KEY）
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// 定義嚴格的 JSON 輸出結構，強制 AI 必須依此格式回傳
 const ingredientScanSchema: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -15,7 +13,7 @@ const ingredientScanSchema: Schema = {
     ingredientsText: {
       type: Type.STRING,
       description:
-        "包裝上的完整成分表文字（繁體中文），請保留原始括弧展開內容與食品添加物名稱（如 L-麩酸鈉、焦糖色素），若無標示請回傳空字串",
+        "綜合所有照片中的完整成分表文字（繁體中文），請保留原始括弧展開內容與食品添加物名稱（如 L-麩酸鈉、焦糖色素），若無標示請回傳空字串",
     },
     allergens: {
       type: Type.ARRAY,
@@ -70,34 +68,41 @@ const ingredientScanSchema: Schema = {
   ],
 };
 
-// 四捨五入輔助函式（保留小數點後 1 位）
 const round1 = (num: number) => Math.round((num + Number.EPSILON) * 10) / 10;
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. 接收前端上傳的表單資料（圖片檔案）
     const formData = await req.formData();
-    const file = formData.get("image") as File | null;
+    // 支援一次接收多張圖片（最多 4 張）
+    const files = formData.getAll("images") as File[];
 
-    if (!file) {
-      return NextResponse.json({ error: "請上傳調味料包裝照片" }, { status: 400 });
+    if (!files || files.length === 0) {
+      return NextResponse.json({ error: "請至少上傳一張調味料包裝照片" }, { status: 400 });
     }
 
-    // 限制檔案大小（防止惡意上傳超大檔案，前端應先壓縮至 1MB 以內）
-    if (file.size > 5 * 1024 * 1024) {
-      return NextResponse.json({ error: "圖片檔案過大，請壓縮後再上傳" }, { status: 400 });
+    if (files.length > 4) {
+      return NextResponse.json({ error: "單次最多支援上傳 4 張照片" }, { status: 400 });
     }
 
-    // 2. 將圖片轉為 Base64 格式供 Gemini API 讀取
-    const arrayBuffer = await file.arrayBuffer();
-    const base64Image = Buffer.from(arrayBuffer).toString("base64");
-    const mimeType = file.type || "image/jpeg";
+    // 將所有照片轉為 Base64 陣列
+    const imageParts = await Promise.all(
+      files.map(async (file) => {
+        const arrayBuffer = await file.arrayBuffer();
+        const base64Image = Buffer.from(arrayBuffer).toString("base64");
+        return {
+          inlineData: {
+            data: base64Image,
+            mimeType: file.type || "image/jpeg",
+          },
+        };
+      })
+    );
 
-    // 3. 呼叫 Gemini 2.5 Flash 進行多模態結構化解析
     const prompt = `
       你是一位精通台灣《食品安全衛生管理法》的食品標示專家。
-      請仔細辨識這張市售調味料或食品原料包裝背面的「成分表」、「過敏原資訊」與「營養標示」。
-      
+      使用者上傳了同一項市售調味料或食品原料的 ${files.length} 張包裝照片（例如一張拍品名與成分表、另一張拍營養標示與過敏原）。
+      請綜合判讀所有照片中的資訊，整合成一筆完整的原料資料。
+
       【重要規則】：
       1. 全部文字必須輸出為台灣標準「繁體中文」，食品添加物名稱請精準辨識（如 L-麩酸鈉、5'-次黃嘌呤核苷磷酸二鈉、焦糖色素）。
       2. 營養標示若同時有「每份」與「每100公克（或每100毫升）」兩欄，**務必優先讀取「每100公克/毫升」那一欄**，並將 basisType 設為 PER_100G。
@@ -105,21 +110,14 @@ export async function POST(req: NextRequest) {
       4. 特別注意小數點（例如 0.8 公克切勿誤判為 8 公克），任何單項營養素（鈉除外）在每 100 克中絕對不可能超過 100 克。
     `;
 
+    // 使用最新官方推薦模型 gemini-3.5-flash-lite
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        {
-          inlineData: {
-            data: base64Image,
-            mimeType: mimeType,
-          },
-        },
-        prompt,
-      ],
+      model: "gemini-3.5-flash-lite",
+      contents: [...imageParts, prompt],
       config: {
         responseMimeType: "application/json",
         responseSchema: ingredientScanSchema,
-        temperature: 0.1, // 低溫度設定確保數字與文字擷取高度穩定、不自由發揮
+        temperature: 0.1,
       },
     });
 
@@ -129,7 +127,7 @@ export async function POST(req: NextRequest) {
 
     const parsed = JSON.parse(response.text);
 
-    // 4. 自動單位換算：統一標準化為「每 100 公克 (per100g)」基準
+    // 自動單位換算為每 100 公克
     let multiplier = 1;
     if (parsed.basisType === "PER_SERVING_ONLY") {
       if (!parsed.servingWeightGrams || parsed.servingWeightGrams <= 0) {
@@ -152,10 +150,8 @@ export async function POST(req: NextRequest) {
       sodium: round1(parsed.rawNutrients.sodium * multiplier),
     };
 
-    // 5. 後端數學邏輯自動驗算（防呆機制）
+    // 後端數學邏輯自動驗算
     const warnings: string[] = [];
-
-    // 檢核 A：物理上限檢核（除鈉為 mg 外，其餘每 100g 不可能大於 100g）
     const gramFields: (keyof typeof per100g)[] = [
       "protein",
       "fat",
@@ -170,17 +166,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 檢核 B：脂肪子項目總和檢核（飽和脂肪 + 反式脂肪 不應大於 總脂肪，容許 0.2g 修約誤差）
     if (per100g.saturatedFat + per100g.transFat > per100g.fat + 0.2) {
       warnings.push("飽和脂肪與反式脂肪加總大於總脂肪，請核對脂肪欄位數字。");
     }
 
-    // 檢核 C：糖含量不應大於總碳水化合物
     if (per100g.sugar > per100g.carbohydrates + 0.2) {
       warnings.push("「糖」含量大於「總碳水化合物」，請核對碳水化合物與糖欄位。");
     }
 
-    // 檢核 D：三大營養素熱量回推誤差檢核（容許 ±20% 法定誤差，酒精/有機酸調味料如米酒/醋可能略高）
     const calculatedKcal =
       per100g.protein * 4 + per100g.fat * 9 + per100g.carbohydrates * 4;
     if (per100g.calories > 10) {
@@ -192,7 +185,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 6. 回傳標準化結果與警告訊息給前端表單
     return NextResponse.json({
       success: true,
       data: {
@@ -200,13 +192,14 @@ export async function POST(req: NextRequest) {
         ingredientsText: parsed.ingredientsText,
         allergens: parsed.allergens,
         conversionInfo: {
+          photoCount: files.length,
           detectedBasis: parsed.basisType,
           servingWeightGrams: parsed.servingWeightGrams,
           appliedMultiplier: round1(multiplier),
         },
         per100g,
       },
-      warnings, // 若陣列不為空，前端表單需亮紅框提醒用戶核對
+      warnings,
     });
   } catch (error: unknown) {
     console.error("AI Scan Error:", error);
