@@ -66,12 +66,60 @@ const DEFAULT_INGREDIENTS: IngredientItem[] = [
   { id: "ginger", name: "老薑", expandedIngredients: "薑", allergens: [], calories: 38, protein: 1.3, fat: 0.3, saturatedFat: 0.1, transFat: 0, carbohydrates: 8.4, sugar: 1.2, sodium: 8 },
 ];
 
-async function compressImage(file: File): Promise<Blob> {
+const EAN_L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+const EAN_G = ["0100111", "0110011", "0011011", "0100001", "0011101", "0111001", "0000101", "0010001", "0001001", "0010111"];
+const EAN_R = ["1110010", "1100110", "1101100", "1000010", "1011100", "1001110", "1010000", "1000100", "1001000", "1110100"];
+const EAN_PARITY = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+
+function buildEan13Data(rawInput: string): { code13: string; bits: string } {
+  const digitsOnly = rawInput.replace(/\D/g, "").padEnd(12, "0").slice(0, 12);
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    const n = parseInt(digitsOnly[i], 10);
+    sum += i % 2 === 0 ? n : n * 3;
+  }
+  const checkDigit = (10 - (sum % 10)) % 10;
+  const code13 = digitsOnly + String(checkDigit);
+
+  const first = parseInt(code13[0], 10);
+  const parity = EAN_PARITY[first];
+  let bits = "101";
+  for (let i = 1; i <= 6; i++) {
+    const d = parseInt(code13[i], 10);
+    bits += parity[i - 1] === "L" ? EAN_L[d] : EAN_G[d];
+  }
+  bits += "01010";
+  for (let i = 7; i <= 12; i++) {
+    const d = parseInt(code13[i], 10);
+    bits += EAN_R[d];
+  }
+  bits += "101";
+  return { code13, bits };
+}
+
+function Ean13BarcodeSvg({ value, height = 32 }: { value: string; height?: number }) {
+  const { code13, bits } = buildEan13Data(value);
+  return (
+    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", backgroundColor: "white", padding: "2px 4px" }}>
+      <svg width="114" height={height} viewBox={`0 0 105 ${height}`} style={{ display: "block" }}>
+        {bits.split("").map((bit, idx) => {
+          if (bit !== "1") return null;
+          const isGuard = idx < 3 || (idx >= 45 && idx <= 49) || idx >= 92;
+          return <rect key={idx} x={idx + 5} y={0} width={1} height={isGuard ? height : height - 4} fill="#000" />;
+        })}
+      </svg>
+      <div style={{ fontSize: 9, fontFamily: "monospace", letterSpacing: 1.1, lineHeight: 1, marginTop: 1, color: "#000", fontWeight: 700 }}>
+        {code13[0]} {code13.slice(1, 7)} {code13.slice(7)}
+      </div>
+    </div>
+  );
+}
+
+async function compressImage(file: File, maxWidth = 1024, asPng = false): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.src = URL.createObjectURL(file);
     img.onload = () => {
-      const maxWidth = 1024;
       let width = img.width;
       let height = img.height;
       if (width > maxWidth) {
@@ -86,7 +134,7 @@ async function compressImage(file: File): Promise<Blob> {
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error("圖片壓縮失敗"))),
-        "image/jpeg",
+        asPng ? "image/png" : "image/jpeg",
         0.85
       );
     };
@@ -107,7 +155,13 @@ export default function FoodLabelMobileApp() {
   const [tfdaLoading, setTfdaLoading] = useState(false);
   const [tfdaCount, setTfdaCount] = useState(0);
 
-  // 初始化載入自訂調味料與食藥署快取庫
+  const [labelLayout, setLabelLayout] = useState<"split_compact" | "small_horizontal" | "vertical_standard">("split_compact");
+  const [companyLogo, setCompanyLogo] = useState<string | null>(null);
+  const [logoHeight, setLogoHeight] = useState<number>(28);
+  const [codeType, setCodeType] = useState<"none" | "barcode" | "qrcode">("barcode");
+  const [barcodeValue, setBarcodeValue] = useState<string>("471000000001");
+  const [qrValue, setQrValue] = useState<string>("https://line.me");
+
   useEffect(() => {
     let customList: IngredientItem[] = [];
     let tfdaList: IngredientItem[] = [];
@@ -115,9 +169,7 @@ export default function FoodLabelMobileApp() {
     try {
       const savedCustom = localStorage.getItem("custom_ingredients_v1");
       if (savedCustom) customList = JSON.parse(savedCustom);
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     try {
       const savedTfda = localStorage.getItem("tfda_ingredients_cache_v1");
@@ -125,14 +177,40 @@ export default function FoodLabelMobileApp() {
         tfdaList = JSON.parse(savedTfda);
         if (Array.isArray(tfdaList)) setTfdaCount(tfdaList.length);
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
+
+    try {
+      const savedLogo = localStorage.getItem("company_logo_v1");
+      if (savedLogo) setCompanyLogo(savedLogo);
+    } catch {}
 
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
   }, []);
 
-  // 一鍵載入後端內建食藥署精選庫
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const blob = await compressImage(file, 360, true);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const base64 = reader.result as string;
+        setCompanyLogo(base64);
+        localStorage.setItem("company_logo_v1", base64);
+      };
+      reader.readAsDataURL(blob);
+    } catch {
+      alert("LOGO 圖片載入失敗，請重試");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    setCompanyLogo(null);
+    localStorage.removeItem("company_logo_v1");
+  };
+
   const handleSyncTfdaDatabase = async () => {
     setTfdaLoading(true);
     try {
@@ -153,7 +231,6 @@ export default function FoodLabelMobileApp() {
     }
   };
 
-  // 本地端直接解析政府資料開放平臺 (data.gov.tw) 下載的完整 2,200+ 筆 JSON 檔
   const handleImportGovFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -225,7 +302,7 @@ export default function FoodLabelMobileApp() {
 
       const resultList = Array.from(map.values());
       if (resultList.length === 0) {
-        alert("檔案內找不到有效的食藥署食材資料，請確認下載的是「食品營養成分資料集」JSON 檔");
+        alert("檔案內找不到有效的食藥署食材資料");
         return;
       }
 
@@ -241,7 +318,6 @@ export default function FoodLabelMobileApp() {
     }
   };
 
-  // ================= 可搜尋原料選擇彈窗狀態 =================
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickingForRowUid, setPickingForRowUid] = useState<string | null>(null);
   const [searchKeyword, setSearchKeyword] = useState("");
@@ -268,7 +344,6 @@ export default function FoodLabelMobileApp() {
     (i) => !i.isCustom && (i.name.toLowerCase().includes(kw) || i.expandedIngredients.toLowerCase().includes(kw))
   );
 
-  // ================= 分頁 1：多張照片 AI 建檔狀態 =================
   const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
   const [scanning, setScanning] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -300,7 +375,7 @@ export default function FoodLabelMobileApp() {
     try {
       const newPhotos: PendingPhoto[] = [];
       for (const file of files) {
-        const blob = await compressImage(file);
+        const blob = await compressImage(file, 1024, false);
         newPhotos.push({
           id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
           previewUrl: URL.createObjectURL(blob),
@@ -393,7 +468,6 @@ export default function FoodLabelMobileApp() {
     setActiveTab("recipe");
   };
 
-  // ================= 分頁 2：調理包配方計算狀態 =================
   const [productTitle, setProductTitle] = useState("古早味紅燒牛腩調理包");
   const [cookingOilId, setCookingOilId] = useState<string>("soy_oil");
   const [potEvapLoss, setPotEvapLoss] = useState<number>(60);
@@ -552,12 +626,99 @@ export default function FoodLabelMobileApp() {
   };
 
   const labelResult = computeLabel();
+  const servingWeight = Math.round(labelResult.finalCookedWeight / (servings || 1));
+
+  const renderNutritionTable = (compact: boolean) => {
+    const padCell = compact ? "1px 3px" : "2px 6px";
+    const indentCell = compact ? "1px 3px 1px 10px" : "2px 6px 2px 16px";
+    const fontSize = compact ? 9.5 : 12;
+
+    return (
+      <table style={{ width: "100%", borderCollapse: "collapse", border: "1.5px solid black", fontSize, lineHeight: compact ? 1.2 : 1.45, color: "black" }}>
+        <thead>
+          <tr>
+            <th colSpan={3} style={{ borderBottom: "1px solid black", padding: compact ? "2px" : "4px", fontSize: compact ? 11 : 14 }}>
+              營養標示
+            </th>
+          </tr>
+          <tr>
+            <td colSpan={3} style={{ borderBottom: "1.5px solid black", padding: compact ? "2px 3px" : "4px 6px" }}>
+              每一份量 {servingWeight} 公克<br />
+              本包裝含 {servings} 份
+            </td>
+          </tr>
+          <tr style={{ borderBottom: "1px solid black" }}>
+            <th style={{ textAlign: "left", padding: padCell }}></th>
+            <th style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>每份</th>
+            <th style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>每100公克</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style={{ padding: padCell, whiteSpace: "nowrap" }}>熱量</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.cal, "cal")} 大卡</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.cal, "cal")} 大卡</td>
+          </tr>
+          <tr>
+            <td style={{ padding: padCell, whiteSpace: "nowrap" }}>蛋白質</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.pro, "macro")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.pro, "macro")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: padCell, whiteSpace: "nowrap" }}>脂肪</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.fat, "macro")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.fat, "macro")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: indentCell, whiteSpace: "nowrap" }}>飽和脂肪</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.sat, "macro")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.sat, "macro")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: indentCell, whiteSpace: "nowrap" }}>反式脂肪</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.trans, "trans")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.trans, "trans")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: padCell, whiteSpace: "nowrap" }}>碳水化合物</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.carb, "macro")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.carb, "macro")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: indentCell, whiteSpace: "nowrap" }}>糖</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.sug, "macro")} 公克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.sug, "macro")} 公克</td>
+          </tr>
+          <tr>
+            <td style={{ padding: padCell, whiteSpace: "nowrap" }}>鈉</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.perServ.sod, "sodium")} 毫克</td>
+            <td style={{ textAlign: "right", padding: padCell, whiteSpace: "nowrap" }}>{formatTwNutrient(labelResult.per100.sod, "sodium")} 毫克</td>
+          </tr>
+        </tbody>
+      </table>
+    );
+  };
+
+  const renderCodeGraphic = (compact: boolean) => {
+    if (codeType === "none") return null;
+    if (codeType === "barcode") {
+      return <Ean13BarcodeSvg value={barcodeValue} height={compact ? 26 : 36} />;
+    }
+    const size = compact ? 52 : 70;
+    const qrUrl = `https://qrserver.com{size * 2}x${size * 2}&margin=2&data=${encodeURIComponent(qrValue || "https://line.me")}`;
+    return (
+      <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center" }}>
+        <img src={qrUrl} alt="QR Code" width={size} height={size} style={{ display: "block", border: "1px solid #E5E7EB" }} />
+        <span style={{ fontSize: 8, color: "#374151", marginTop: 1 }}>掃碼了解更多</span>
+      </div>
+    );
+  };
 
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
       <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: 16, textAlign: "center" }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>台灣食安法食品標籤助手 (手機測試版)</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 烹調工藝失水吸油精算</p>
+        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>台灣食安法食品標籤助手</h1>
+        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 失水吸油精算 ＋ 雙欄省空間標籤</p>
       </header>
 
       <div style={{ display: "flex", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
@@ -830,97 +991,224 @@ export default function FoodLabelMobileApp() {
             </div>
           </div>
 
+          {/* 區塊 3：省空間貼紙樣式、公司 LOGO 與條碼設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>3. 台灣食安法標籤即時預覽</h2>
+            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>3. 貼紙樣式、LOGO 與條碼設定</h2>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 10 }}>
+              {[
+                { id: "split_compact", label: "雙欄緊湊 (省空間)" },
+                { id: "small_horizontal", label: "橫式文字 (<100cm²)" },
+                { id: "vertical_standard", label: "標準直式單欄" },
+              ].map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setLabelLayout(mode.id as typeof labelLayout)}
+                  style={{
+                    padding: "7px 4px",
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    border: labelLayout === mode.id ? "1.5px solid #1E3A8A" : "1px solid #D1D5DB",
+                    backgroundColor: labelLayout === mode.id ? "#EFF6FF" : "white",
+                    color: labelLayout === mode.id ? "#1E3A8A" : "#4B5563",
+                    cursor: "pointer",
+                  }}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px", backgroundColor: "#F9FAFB", borderRadius: 8, border: "1px solid #E5E7EB", marginBottom: 10, flexWrap: "wrap" }}>
+              <label style={{ backgroundColor: "#1E3A8A", color: "white", padding: "6px 10px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
+                🏢 {companyLogo ? "更換公司 LOGO" : "上載公司 LOGO"}
+                <input type="file" accept="image/*" onChange={handleUploadLogo} style={{ display: "none" }} />
+              </label>
+
+              {companyLogo ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 11, color: "#4B5563" }}>高度:</span>
+                  <input
+                    type="range"
+                    min={18}
+                    max={52}
+                    value={logoHeight}
+                    onChange={(e) => setLogoHeight(Number(e.target.value))}
+                    style={{ width: 65 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRemoveLogo}
+                    style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 4, padding: "3px 6px", fontSize: 11, fontWeight: 700 }}
+                  >
+                    移除
+                  </button>
+                </div>
+              ) : (
+                <span style={{ fontSize: 11, color: "#6B7280" }}>支援透明背景 PNG，自動記憶於手機</span>
+              )}
+            </div>
+
+            <div style={{ padding: "8px 10px", backgroundColor: "#F9FAFB", borderRadius: 8, border: "1px solid #E5E7EB", marginBottom: 12 }}>
+              <div style={{ display: "flex", gap: 6, marginBottom: codeType === "none" ? 0 : 8 }}>
+                {[
+                  { id: "barcode", label: "📊 國際條碼 (EAN-13)" },
+                  { id: "qrcode", label: "📱 網址 QR Code" },
+                  { id: "none", label: "不顯示條碼" },
+                ].map((ct) => (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    onClick={() => setCodeType(ct.id as typeof codeType)}
+                    style={{
+                      flex: 1,
+                      padding: "6px 4
+                      px",
+                      borderRadius: 6,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      border: codeType === ct.id ? "1.5px solid #059669" : "1px solid #D1D5DB",
+                      backgroundColor: codeType === ct.id ? "#ECFDF5" : "white",
+                      color: codeType === ct.id ? "#065F46" : "#4B5563",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {ct.label}
+                  </button>
+                ))}
+              </div>
+
+              {codeType === "barcode" && (
+                <div>
+                  <input
+                    type="text"
+                    value={barcodeValue}
+                    onChange={(e) => setBarcodeValue(e.target.value)}
+                    placeholder="輸入 12 或 13 碼數字（例：471000000001）"
+                    style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 12, boxSizing: "border-box" }}
+                  />
+                  <div style={{ fontSize: 10, color: "#6B7280", marginTop: 3 }}>輸入 12 碼將自動計算第 13 碼官方檢核碼</div>
+                </div>
+              )}
+
+              {codeType === "qrcode" && (
+                <input
+                  type="text"
+                  value={qrValue}
+                  onChange={(e) => setQrValue(e.target.value)}
+                  placeholder="輸入官網、LINE 官方帳號或溯源網址（例：https://...）"
+                  style={{ width: "100%", padding: "6px 8px", borderRadius: 6, border: "1px solid #D1D5DB", fontSize: 12, boxSizing: "border-box" }}
+                />
+              )}
+            </div>
 
             {labelResult.kcalWarn && (
-              <div style={{ padding: 8, backgroundColor: "#FEF2F2", color: "#B91C1C", fontSize: 12, borderRadius: 6, marginBottom: 10 }}>
+              <div style={{ marginBottom: 10, padding: 8, backgroundColor: "#FEF2F2", color: "#DC2626", fontSize: 12, borderRadius: 6 }}>
                 {labelResult.kcalWarn}
               </div>
             )}
 
-            <div style={{ border: "2px solid black", padding: 12, fontSize: 12, lineHeight: 1.5, color: "black" }}>
-              <div><strong>品名：</strong>{productTitle}</div>
-              <div><strong>內容物：</strong>{labelResult.ingredientListText}</div>
-              <div>
-                <strong>淨重：</strong>{labelResult.finalCookedWeight} 公克
-                {showSolidWeight && `（固形物：${labelResult.finalSolidWeight} 公克）`}
-              </div>
-              <div><strong>過敏原資訊：</strong>{labelResult.allergensText}</div>
+            {/* 標籤即時預覽區 */}
+            <div style={{ border: "2px solid black", padding: 10, backgroundColor: "white", color: "black" }}>
+              {/* 模式 A：雙欄緊湊貼紙（省空間） */}
+              {labelLayout === "split_compact" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 8, alignItems: "start" }}>
+                  <div style={{ fontSize: 10.5, lineHeight: 1.38 }}>
+                    {companyLogo && (
+                      <div style={{ marginBottom: 4 }}>
+                        <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight, width: "auto", objectFit: "contain", display: "block" }} />
+                      </div>
+                    )}
+                    <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 3 }}>{productTitle}</div>
+                    <div style={{ marginBottom: 2 }}>
+                      <strong>內容物：</strong>{labelResult.ingredientListText}
+                    </div>
+                    <div style={{ marginBottom: 2 }}>
+                      <strong>淨重：</strong>{labelResult.finalCookedWeight}公克
+                      {showSolidWeight && `（固形物：${labelResult.finalSolidWeight}公克）`}
+                    </div>
+                    <div style={{ marginBottom: 4 }}>
+                      <strong>過敏原：</strong>{labelResult.allergensText}
+                    </div>
+                    {codeType !== "none" && (
+                      <div style={{ marginTop: 4 }}>{renderCodeGraphic(true)}</div>
+                    )}
+                  </div>
+                  <div>{renderNutritionTable(true)}</div>
+                </div>
+              )}
 
-              <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 10, border: "1.5px solid black" }}>
-                <thead>
-                  <tr>
-                    <th colSpan={3} style={{ borderBottom: "1px solid black", padding: 4, fontSize: 14 }}>營養標示</th>
-                  </tr>
-                  <tr>
-                    <td colSpan={3} style={{ borderBottom: "1.5px solid black", padding: "4px 6px" }}>
-                      每一份量 {Math.round(labelResult.finalCookedWeight / (servings || 1))} 公克<br />
-                      本包裝含 {servings} 份
-                    </td>
-                  </tr>
-                  <tr style={{ borderBottom: "1px solid black" }}>
-                    <th style={{ textAlign: "left", padding: "3px 6px" }}></th>
-                    <th style={{ textAlign: "right", padding: "3px 6px" }}>每份</th>
-                    <th style={{ textAlign: "right", padding: "3px 6px" }}>每100公克</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td style={{ padding: "2px 6px" }}>熱量</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.cal, "cal")} 大卡</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.cal, "cal")} 大卡</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px" }}>蛋白質</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.pro, "macro")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.pro, "macro")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px" }}>脂肪</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.fat, "macro")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.fat, "macro")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px", paddingLeft: 16 }}>飽和脂肪</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.sat, "macro")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.sat, "macro")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px", paddingLeft: 16 }}>反式脂肪</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.trans, "trans")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.trans, "trans")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px" }}>碳水化合物</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.carb, "macro")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.carb, "macro")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px", paddingLeft: 16 }}>糖</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.sug, "macro")} 公克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.sug, "macro")} 公克</td>
-                  </tr>
-                  <tr>
-                    <td style={{ padding: "2px 6px" }}>鈉</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.perServ.sod, "sodium")} 毫克</td>
-                    <td style={{ textAlign: "right", padding: "2px 6px" }}>{formatTwNutrient(labelResult.per100.sod, "sodium")} 毫克</td>
-                  </tr>
-                </tbody>
-              </table>
+              {/* 模式 B：小包裝橫式（表面積 < 100cm² 適用） */}
+              {labelLayout === "small_horizontal" && (
+                <div style={{ fontSize: 10.5, lineHeight: 1.4 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {companyLogo && (
+                        <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight, width: "auto", objectFit: "contain" }} />
+                      )}
+                      <strong style={{ fontSize: 12 }}>{productTitle}</strong>
+                    </div>
+                    {codeType !== "none" && <div>{renderCodeGraphic(true)}</div>}
+                  </div>
+                  <div><strong>內容物：</strong>{labelResult.ingredientListText}</div>
+                  <div>
+                    <strong>淨重：</strong>{labelResult.finalCookedWeight}公克
+                    {showSolidWeight && `（固形物：${labelResult.finalSolidWeight}公克）`}
+                  </div>
+                  <div><strong>過敏原資訊：</strong>{labelResult.allergensText}</div>
+                  <div style={{ marginTop: 4, paddingTop: 4, borderTop: "1px solid black" }}>
+                    <strong>營養標示：</strong>
+                    每一份量{servingWeight}公克，本包裝含{servings}份。每份（每100公克）：熱量
+                    {formatTwNutrient(labelResult.perServ.cal, "cal")}大卡（{formatTwNutrient(labelResult.per100.cal, "cal")}大卡）、蛋白質
+                    {formatTwNutrient(labelResult.perServ.pro, "macro")}公克（{formatTwNutrient(labelResult.per100.pro, "macro")}公克）、脂肪
+                    {formatTwNutrient(labelResult.perServ.fat, "macro")}公克（{formatTwNutrient(labelResult.per100.fat, "macro")}公克）、飽和脂肪
+                    {formatTwNutrient(labelResult.perServ.sat, "macro")}公克（{formatTwNutrient(labelResult.per100.sat, "macro")}公克）、反式脂肪
+                    {formatTwNutrient(labelResult.perServ.trans, "trans")}公克（{formatTwNutrient(labelResult.per100.trans, "trans")}公克）、碳水化合物
+                    {formatTwNutrient(labelResult.perServ.carb, "macro")}公克（{formatTwNutrient(labelResult.per100.carb, "macro")}公克）、糖
+                    {formatTwNutrient(labelResult.perServ.sug, "macro")}公克（{formatTwNutrient(labelResult.per100.sug, "macro")}公克）、鈉
+                    {formatTwNutrient(labelResult.perServ.sod, "sodium")}毫克（{formatTwNutrient(labelResult.per100.sod, "sodium")}毫克）。
+                  </div>
+                </div>
+              )}
+
+              {/* 模式 C：標準直式單欄 */}
+              {labelLayout === "vertical_standard" && (
+                <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+                  {companyLogo && (
+                    <div style={{ marginBottom: 6 }}>
+                      <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight + 6, width: "auto", objectFit: "contain", display: "block" }} />
+                    </div>
+                  )}
+                  <div><strong>品名：</strong>{productTitle}</div>
+                  <div><strong>內容物：</strong>{labelResult.ingredientListText}</div>
+                  <div>
+                    <strong>淨重：</strong>{labelResult.finalCookedWeight} 公克
+                    {showSolidWeight && `（固形物：${labelResult.finalSolidWeight} 公克）`}
+                  </div>
+                  <div style={{ marginBottom: 8 }}><strong>過敏原資訊：</strong>{labelResult.allergensText}</div>
+
+                  {renderNutritionTable(false)}
+
+                  {codeType !== "none" && (
+                    <div style={{ marginTop: 8, textAlign: "center" }}>{renderCodeGraphic(false)}</div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* ================= 可搜尋原料選擇彈窗 (Modal) ================= */}
+      {/* ================= 原料搜尋選擇彈窗 ================= */}
       {pickerOpen && (
         <div
-          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.5)", zIndex: 50, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}
+          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.55)", zIndex: 50, display: "flex", alignItems: "flex-end", justifyContent: "center" }}
           onClick={() => setPickerOpen(false)}
         >
           <div
-            style={{ backgroundColor: "white", borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: "82vh", display: "flex", flexDirection: "column", padding: 16 }}
+            style={{ backgroundColor: "white", width: "100%", maxWidth: 520, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: "82vh", display: "flex", flexDirection: "column" }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -939,9 +1227,8 @@ export default function FoodLabelMobileApp() {
               style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1.5px solid #2563EB", fontSize: 14, marginBottom: 8, boxSizing: "border-box" }}
             />
 
-            {/* 食藥署資料庫雙軌匯入工具列 */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 10, padding: "6px 10px", backgroundColor: "#F0FDF4", borderRadius: 8, border: "1px solid #BBF7D0", flexWrap: "wrap" }}>
-              <span style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
+              <span style={{ fontSize: 11, color: "#166534", fontWeight: 600 }}>
                 {tfdaCount > 0 ? `✅ 已載入食藥署 ${tfdaCount} 筆食材` : "尚未載入食藥署食材庫"}
               </span>
               <div style={{ display: "flex", gap: 6 }}>
@@ -949,21 +1236,21 @@ export default function FoodLabelMobileApp() {
                   type="button"
                   onClick={handleSyncTfdaDatabase}
                   disabled={tfdaLoading}
-                  style={{ backgroundColor: "#16A34A", color: "white", border: "none", borderRadius: 6, padding: "5px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                  style={{ backgroundColor: "#15803D", color: "white", border: "none", borderRadius: 6, padding: "5px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
                 >
                   {tfdaLoading ? "⏳ 載入中..." : "⚡ 載入精選庫"}
                 </button>
                 <label style={{ backgroundColor: "#0284C7", color: "white", borderRadius: 6, padding: "5px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>
                   📂 匯入官方JSON(2200筆)
-                  <input type="file" accept=".json,application/json" onChange={handleImportGovFile} style={{ display: "none" }} />
+                  <input type="file" accept=".json,application/json" onChange={handleImportGovFile} disabled={tfdaLoading} style={{ display: "none" }} />
                 </label>
               </div>
             </div>
 
-            <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
               {filteredCustom.length > 0 && (
                 <>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "#D97706", marginTop: 4 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#B45309", marginTop: 4 }}>
                     ★ AI 拍照建檔 / 我的自訂調味料 ({filteredCustom.length})
                   </div>
                   {filteredCustom.map((item) => (
@@ -981,7 +1268,7 @@ export default function FoodLabelMobileApp() {
                 </>
               )}
 
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#4B5563", marginTop: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#4B5563", marginTop: 6 }}>
                 📦 食材資料庫 ({filteredDefault.length} 筆{filteredDefault.length > 60 ? "，顯示前 60 筆" : ""})
               </div>
               {filteredDefault.slice(0, 60).map((item) => (
@@ -998,7 +1285,7 @@ export default function FoodLabelMobileApp() {
               ))}
 
               {filteredCustom.length === 0 && filteredDefault.length === 0 && (
-                <div style={{ textAlign: "center", padding: 20, color: "#9CA3AF", fontSize: 13 }}>
+                <div style={{ textAlign: "center", padding: 20, color: "#6B7280", fontSize: 13 }}>
                   找不到符合「{searchKeyword}」的原料，可先至「AI 拍照建檔」新增
                 </div>
               )}
