@@ -1421,10 +1421,10 @@ export default function FoodLabelMobileApp() {
 
             {/* 標籤即時預覽區 */}
             <div style={{ border: "2px solid black", padding: 10, backgroundColor: "white", color: "black" }}>
-                         {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 靠右貼近營養標示格） */}
+                                      {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 靠右貼近營養標示格，絕不溢出黑框） */}
               {labelLayout === "split_compact" && (
-                <div style={{ display: "grid", gridTemplateColumns: "1.25fr 1fr", gap: 8, alignItems: "stretch" }}>
-                  <div style={{ fontSize: 10.5, lineHeight: 1.38, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 6, alignItems: "stretch", overflow: "hidden" }}>
+                  <div style={{ fontSize: 10.5, lineHeight: 1.38, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0 }}>
                     <div>
                       <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 3 }}>{productTitle}</div>
                       <div style={{ marginBottom: 2 }}>
@@ -1440,25 +1440,28 @@ export default function FoodLabelMobileApp() {
                     </div>
 
                     {(codeType !== "none" || companyLogo) && (
-                      <div style={{ marginTop: 6, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 4 }}>
-                        <div style={{ transform: "scale(0.88)", transformOrigin: "left bottom" }}>
-                          {codeType !== "none" && renderCodeGraphic(true)}
-                        </div>
+                      <div style={{ marginTop: 6, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 4, width: "100%", minWidth: 0 }}>
+                        {codeType !== "none" && (
+                          <div style={{ flexShrink: 0 }}>
+                            {renderCodeGraphic(true)}
+                          </div>
+                        )}
                         {companyLogo && (
-                          <div style={{ marginLeft: "auto", display: "flex", alignItems: "flex-end", flexShrink: 0 }}>
+                          <div style={{ flex: 1, minWidth: 0, display: "flex", justifyContent: "flex-end", alignItems: "flex-end" }}>
                             <img
                               src={companyLogo}
                               alt="公司 LOGO"
-                              style={{ height: logoHeight, maxWidth: 95, width: "auto", objectFit: "contain", display: "block" }}
+                              style={{ height: logoHeight, maxWidth: "100%", width: "auto", objectFit: "contain", display: "block" }}
                             />
                           </div>
                         )}
                       </div>
                     )}
                   </div>
-                  <div>{renderNutritionTable(true)}</div>
+                  <div style={{ minWidth: 0 }}>{renderNutritionTable(true)}</div>
                 </div>
               )}
+
 
 
 
