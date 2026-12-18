@@ -1097,23 +1097,25 @@ export default function FoodLabelMobileApp() {
               </button>
             </div>
 
-            {/* 即時裁切框預覽 */}
-            <div style={{ position: "relative", width: "100%", backgroundColor: "#111827", borderRadius: 8, overflow: "hidden", marginBottom: 12 }}>
-              <img src={logoCropSrc} alt="裁剪預覽" style={{ width: "100%", maxHeight: 240, objectFit: "contain", display: "block" }} />
-              {/* 暗化遮罩 + 亮色裁切框 */}
-              <div
-                style={{
-                  position: "absolute",
-                  left: `${cropBox.left}%`,
-                  right: `${cropBox.right}%`,
-                  top: `${cropBox.top}%`,
-                  bottom: `${cropBox.bottom}%`,
-                  border: "2px solid #10B981",
-                  boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.58)",
-                  pointerEvents: "none",
-                }}
-              />
+           {/* 即時裁切框預覽（外框緊貼照片實際大小，綠框所見即所得零誤差） */}
+            <div style={{ width: "100%", backgroundColor: "#111827", borderRadius: 8, padding: 6, marginBottom: 12, textAlign: "center", boxSizing: "border-box" }}>
+              <div style={{ position: "relative", display: "inline-block", overflow: "hidden", verticalAlign: "top" }}>
+                <img src={logoCropSrc} alt="裁剪預覽" style={{ maxWidth: "100%", maxHeight: 240, width: "auto", height: "auto", display: "block" }} />
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${cropBox.left}%`,
+                    right: `${cropBox.right}%`,
+                    top: `${cropBox.top}%`,
+                    bottom: `${cropBox.bottom}%`,
+                    border: "2px solid #10B981",
+                    boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.58)",
+                    pointerEvents: "none",
+                  }}
+                />
+              </div>
             </div>
+
 
             {/* 四邊滑桿微調 */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12, marginBottom: 10 }}>
