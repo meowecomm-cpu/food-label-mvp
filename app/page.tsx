@@ -368,7 +368,7 @@ export default function FoodLabelMobileApp() {
     const reader = new FileReader();
     reader.onload = () => {
       setLogoCropSrc(reader.result as string);
-      setCropBox({ left: 10, right: 10, top: 20, bottom: 20 });
+      setCropBox({ left: 5, right: 5, top: 5, bottom: 5 });
     };
     reader.readAsDataURL(file);
     e.target.value = "";
