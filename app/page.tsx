@@ -836,7 +836,7 @@ export default function FoodLabelMobileApp() {
       estimatedTotalCookedWeight: preEvapCookedWeight,
       autoEvapLoss,
       finalCookedWeight,
-      finalSolidWeight,
+      finalSolidWeight: Math.round(estimatedSolidWeight),
       totalAbsorbedOilWeight: Math.round(totalAbsorbedOilWeight * 10) / 10,
     };
   };
