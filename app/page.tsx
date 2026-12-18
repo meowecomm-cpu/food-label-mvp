@@ -1294,7 +1294,7 @@ export default function FoodLabelMobileApp() {
               <div>• 系統推算湯汁蒸發水分：<strong>{labelResult.autoEvapLoss} g</strong></div>
               <div>• 最終包裝總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
             </div>
-
+       </div> 
 
           {/* 區塊 3：省空間貼紙樣式、公司 LOGO 與條碼設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
