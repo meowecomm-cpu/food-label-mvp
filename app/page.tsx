@@ -686,8 +686,7 @@ export default function FoodLabelMobileApp() {
 
   const [productTitle, setProductTitle] = useState("古早味紅燒牛腩調理包");
   const [cookingOilId, setCookingOilId] = useState<string>("soy_oil");
-  const [potEvapLoss, setPotEvapLoss] = useState<number>(60);
-  const [manualCookedWeight, setManualCookedWeight] = useState<number | null>(null);
+ const [actualCookedWeight, setActualCookedWeight] = useState<number | null>(500);
   const [showSolidWeight, setShowSolidWeight] = useState<boolean>(true);
   const [servings, setServings] = useState<number>(1);
 
@@ -1289,12 +1288,13 @@ export default function FoodLabelMobileApp() {
               })}
             </div>
 
-            <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
-              <div><strong>📊 系統自動推算彙整：</strong>{labelResult.autoEvapLoss} g</strong></div>
+                       <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
+              <div><strong>📊 系統自動推算彙整：</strong></div>
               <div>• 總投入生重：{labelResult.totalRawWeight} g（含總吸油 +{labelResult.totalAbsorbedOilWeight} g）</div>
-              <div>• 預估煮熟總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
+              <div>• 系統推算湯汁蒸發水分：<strong>{labelResult.autoEvapLoss} g</strong></div>
+              <div>• 最終包裝總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
             </div>
-          </div>
+
 
           {/* 區塊 3：省空間貼紙樣式、公司 LOGO 與條碼設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
