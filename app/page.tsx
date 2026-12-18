@@ -97,23 +97,24 @@ function buildEan13Data(rawInput: string): { code13: string; bits: string } {
   return { code13, bits };
 }
 
-function Ean13BarcodeSvg({ value, height = 32 }: { value: string; height?: number }) {
+function Ean13BarcodeSvg({ value, height = 32, width = 114 }: { value: string; height?: number; width?: number }) {
   const { code13, bits } = buildEan13Data(value);
   return (
-    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", backgroundColor: "white", padding: "2px 4px" }}>
-      <svg width="114" height={height} viewBox={`0 0 105 ${height}`} style={{ display: "block" }}>
+    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", backgroundColor: "white", padding: "1px 2px" }}>
+      <svg width={width} height={height} viewBox={`0 0 105 ${height}`} style={{ display: "block" }}>
         {bits.split("").map((bit, idx) => {
           if (bit !== "1") return null;
           const isGuard = idx < 3 || (idx >= 45 && idx <= 49) || idx >= 92;
           return <rect key={idx} x={idx + 5} y={0} width={1} height={isGuard ? height : height - 4} fill="#000" />;
         })}
       </svg>
-      <div style={{ fontSize: 9, fontFamily: "monospace", letterSpacing: 1.1, lineHeight: 1, marginTop: 1, color: "#000", fontWeight: 700 }}>
+      <div style={{ fontSize: width < 100 ? 7.5 : 9, fontFamily: "monospace", letterSpacing: width < 100 ? 0.5 : 1.1, lineHeight: 1, marginTop: 1, color: "#000", fontWeight: 700 }}>
         {code13[0]} {code13.slice(1, 7)} {code13.slice(7)}
       </div>
     </div>
   );
 }
+
 // ================= 純本地離線 QR Code SVG 產生器（免外部網址、免套件） =================
 const QR_GF_EXP = new Uint8Array(512);
 const QR_GF_LOG = new Uint8Array(256);
@@ -917,10 +918,11 @@ export default function FoodLabelMobileApp() {
     const renderCodeGraphic = (compact: boolean) => {
     if (codeType === "none") return null;
     if (codeType === "barcode") {
-      return <Ean13BarcodeSvg value={barcodeValue} height={compact ? 26 : 36} />;
+      return <Ean13BarcodeSvg value={barcodeValue} height={compact ? 24 : 36} width={compact ? 88 : 114} />;
     }
-    return <OfflineQrCodeSvg value={qrValue} size={compact ? 54 : 72} />;
+    return <OfflineQrCodeSvg value={qrValue} size={compact ? 48 : 72} />;
   };
+
 
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
@@ -1421,12 +1423,12 @@ export default function FoodLabelMobileApp() {
 
             {/* 標籤即時預覽區 */}
             <div style={{ border: "2px solid black", padding: 10, backgroundColor: "white", color: "black" }}>
-                                      {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 靠右貼近營養標示格，絕不溢出黑框） */}
+                            {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 靠右貼近營養標示格，100% 收在黑框內） */}
               {labelLayout === "split_compact" && (
-                <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 6, alignItems: "stretch", overflow: "hidden" }}>
-                  <div style={{ fontSize: 10.5, lineHeight: 1.38, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.05fr) minmax(0, 1fr)", gap: 6, alignItems: "stretch" }}>
+                  <div style={{ fontSize: 10, lineHeight: 1.35, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0 }}>
                     <div>
-                      <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 3 }}>{productTitle}</div>
+                      <div style={{ fontWeight: 700, fontSize: 11.5, marginBottom: 3 }}>{productTitle}</div>
                       <div style={{ marginBottom: 2 }}>
                         <strong>內容物：</strong>{labelResult.ingredientListText}
                       </div>
@@ -1440,7 +1442,7 @@ export default function FoodLabelMobileApp() {
                     </div>
 
                     {(codeType !== "none" || companyLogo) && (
-                      <div style={{ marginTop: 6, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 4, width: "100%", minWidth: 0 }}>
+                      <div style={{ marginTop: 4, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 4, width: "100%", minWidth: 0 }}>
                         {codeType !== "none" && (
                           <div style={{ flexShrink: 0 }}>
                             {renderCodeGraphic(true)}
@@ -1461,7 +1463,6 @@ export default function FoodLabelMobileApp() {
                   <div style={{ minWidth: 0 }}>{renderNutritionTable(true)}</div>
                 </div>
               )}
-
 
 
 
