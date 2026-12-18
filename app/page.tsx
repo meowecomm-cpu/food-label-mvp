@@ -767,7 +767,7 @@ export default function FoodLabelMobileApp() {
       weightMap.push({ name: item.expandedIngredients || item.name, weight: r.weight });
     }
 
-    estimatedTotalCookedWeight = Math.max(10, estimatedTotalCookedWeight - potEvapLoss);
+    const preEvapCookedWeight = Math.round(estimatedTotalCookedWeight);
 
     if (totalAbsorbedOilWeight > 0) {
       const oilItem = ingredients.find((i) => i.id === cookingOilId) || ingredients.find((i) => i.id === "soy_oil");
@@ -790,8 +790,8 @@ export default function FoodLabelMobileApp() {
 
     const ingredientListText = sortedIngredients.map((w) => w.name).join("、") || "無";
     const finalCookedWeight =
-      manualCookedWeight !== null && manualCookedWeight > 0 ? manualCookedWeight : Math.round(estimatedTotalCookedWeight);
-    const finalSolidWeight = Math.round(estimatedSolidWeight);
+      actualCookedWeight !== null && actualCookedWeight > 0 ? actualCookedWeight : Math.max(10, preEvapCookedWeight);
+ const autoEvapLoss = Math.max(0, preEvapCookedWeight - finalCookedWeight);
 
     const per100Factor = 100 / finalCookedWeight;
     const perServingFactor = 1 / (servings > 0 ? servings : 1);
@@ -834,7 +834,8 @@ export default function FoodLabelMobileApp() {
       perServ,
       kcalWarn,
       totalRawWeight,
-      estimatedTotalCookedWeight: Math.round(estimatedTotalCookedWeight),
+      estimatedTotalCookedWeight: preEvapCookedWeight,
+      autoEvapLoss,
       finalCookedWeight,
       finalSolidWeight,
       totalAbsorbedOilWeight: Math.round(totalAbsorbedOilWeight * 10) / 10,
@@ -1181,11 +1182,7 @@ export default function FoodLabelMobileApp() {
         </div>
       )}
 
-                </div>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700 }}>湯汁熬煮蒸發水分 (g)</label>
-                  <input type="number" value={potEvapLoss} onChange={(e) => setPotEvapLoss(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                </div>
+               </div>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -1194,16 +1191,17 @@ export default function FoodLabelMobileApp() {
                   <input type="number" value={servings} onChange={(e) => setServings(parseInt(e.target.value) || 1)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
                 </div>
                 <div>
-                  <label style={{ fontSize: 12, fontWeight: 700 }}>實際秤重覆蓋 (選填 g)</label>
+                  <label style={{ fontSize: 12, fontWeight: 700, color: "#1E3A8A" }}>煮熟後實際總淨重 (g)</label>
                   <input
                     type="number"
-                    value={manualCookedWeight ?? ""}
-                    placeholder={`自動推算 ${labelResult.estimatedTotalCookedWeight}g`}
-                    onChange={(e) => setManualCookedWeight(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #2563EB", backgroundColor: "#EFF6FF", boxSizing: "border-box" }}
+                    value={actualCookedWeight ?? ""}
+                    placeholder={`自動估算 ${labelResult.estimatedTotalCookedWeight} g`}
+                    onChange={(e) => setActualCookedWeight(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
+                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1.5px solid #2563EB", backgroundColor: "#EFF6FF", fontWeight: 700, boxSizing: "border-box" }}
                   />
                 </div>
               </div>
+
 
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", marginTop: 4 }}>
                 <input type="checkbox" checked={showSolidWeight} onChange={(e) => setShowSolidWeight(e.target.checked)} style={{ width: 16, height: 16 }} />
@@ -1292,7 +1290,7 @@ export default function FoodLabelMobileApp() {
             </div>
 
             <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
-              <div><strong>📊 系統自動推算彙整：</strong></div>
+              <div><strong>📊 系統自動推算彙整：</strong>{labelResult.autoEvapLoss} g</strong></div>
               <div>• 總投入生重：{labelResult.totalRawWeight} g（含總吸油 +{labelResult.totalAbsorbedOilWeight} g）</div>
               <div>• 預估煮熟總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
             </div>
