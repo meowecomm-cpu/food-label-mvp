@@ -791,7 +791,7 @@ export default function FoodLabelMobileApp() {
     const finalCookedWeight =
       actualCookedWeight !== null && actualCookedWeight > 0 ? actualCookedWeight : Math.max(10, preEvapCookedWeight);
  const autoEvapLoss = Math.max(0, preEvapCookedWeight - finalCookedWeight);
-
+    const finalSolidWeight = Math.round(estimatedSolidWeight);
     const per100Factor = 100 / finalCookedWeight;
     const perServingFactor = 1 / (servings > 0 ? servings : 1);
 
