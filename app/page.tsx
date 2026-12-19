@@ -322,9 +322,23 @@ function formatTwNutrient(val: number, type: "cal" | "macro" | "trans" | "sodium
 }
 
 export default function FoodLabelMobileApp() {
+interface PurchaseBatch {
+    id: string;
+    name: string;
+    kind: "ingredient" | "packaging";
+    linkedIngredientId?: string;
+    buyPrice: number; // 買入總價 (NT$)
+    buyQty: number;   // 買入數量 (g / 個)
+    unit: "g" | "pcs";
+    usedPerBatchOrPack: number; // 整鍋用量(g) 或 每包/每份基礎用量(個)
+    extraPerServing: number;    // 每一份額外多用的包裝材料數量（如備用袋/襯紙）
+  }
+
   const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "cost" | "compliance">("recipe");
-  const [unitPriceMap, setUnitPriceMap] = useState<Record<string, number>>({});
-  const [packagingCostPerPack, setPackagingCostPerPack] = useState<number>(12);
+  const [purchaseBatches, setPurchaseBatches] = useState<PurchaseBatch[]>([
+    { id: "pkg_foil", name: "錫箔紙兜", kind: "packaging", buyPrice: 185, buyQty: 250, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
+    { id: "pkg_bag", name: "耐熱袋", kind: "packaging", buyPrice: 90, buyQty: 200, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
+  ]);
   const [laborUtilityCostPerPack, setLaborUtilityCostPerPack] = useState<number>(18);
   const [batchPacks, setBatchPacks] = useState<number>(20);
   const [sellingPricePerPack, setSellingPricePerPack] = useState<number>(168);
@@ -364,9 +378,12 @@ export default function FoodLabelMobileApp() {
       if (savedLogo) setCompanyLogo(savedLogo);
     } catch {}
 
-    try {
-      const savedPrices = localStorage.getItem("ingredient_unit_prices_v1");
-      if (savedPrices) setUnitPriceMap(JSON.parse(savedPrices));
+try {
+      const savedBatches = localStorage.getItem("purchase_batches_v1");
+      if (savedBatches) {
+        const parsed = JSON.parse(savedBatches);
+        if (Array.isArray(parsed) && parsed.length > 0) setPurchaseBatches(parsed);
+      }
     } catch {}
 
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
@@ -893,13 +910,24 @@ const labelResult = computeLabel();
   ];
   const anomalyCount = complianceChecks.filter((c) => !c.ok).length;
 
-  const totalRawCost = rows.reduce((sum, r) => {
-    const unitPricePerKg = unitPriceMap[r.ingredientId] ?? 0;
-    return sum + (r.weight / 1000) * unitPricePerKg;
+const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.buyQty : 0);
+
+  const ingredientBatches = purchaseBatches.filter((b) => b.kind === "ingredient");
+  const packagingBatches = purchaseBatches.filter((b) => b.kind === "packaging");
+
+  const totalBatchMaterialCost = rows.reduce((sum, r) => {
+    const matched = ingredientBatches.find((b) => b.linkedIngredientId === r.ingredientId);
+    if (!matched) return sum;
+    return sum + r.weight * getBatchUnitCost(matched);
   }, 0);
-  const oilUnitPricePerKg = unitPriceMap[cookingOilId] ?? 0;
-  const totalOilCost = (labelResult.totalAbsorbedOilWeight / 1000) * oilUnitPricePerKg;
-  const totalBatchMaterialCost = totalRawCost + totalOilCost;
+
+  const safeServings = Math.max(1, servings);
+  const packagingCostPerPack = packagingBatches.reduce((sum, b) => {
+    const unitCost = getBatchUnitCost(b);
+    const totalQtyForPack = Math.max(0, b.usedPerBatchOrPack) + Math.max(0, b.extraPerServing) * safeServings;
+    return sum + totalQtyForPack * unitCost;
+  }, 0);
+
   const safePacks = Math.max(1, batchPacks);
   const costPerPack = totalBatchMaterialCost / safePacks + packagingCostPerPack + laborUtilityCostPerPack;
   const grossProfitPerPack = sellingPricePerPack - costPerPack;
@@ -1611,9 +1639,205 @@ const labelResult = computeLabel();
         </div>
       )}
 
-      {/* ================= 畫面 3：成本與毛利率試算 ================= */}
+{/* ================= 畫面 3：成本與毛利率試算 ================= */}
       {activeTab === "cost" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>單包成本與毛利儀表板</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>人工水電分攤 (元/包)</label>
+                <input type="number" value={laborUtilityCostPerPack} onChange={(e) => setLaborUtilityCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>整鍋產出包數</label>
+                <input type="number" min={1} value={batchPacks} onChange={(e) => setBatchPacks(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>建議售價 (元/包)</label>
+                <input type="number" value={sellingPricePerPack} onChange={(e) => setSellingPricePerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>每包包材合計 (含額外)</label>
+                <div style={{ padding: 8, borderRadius: 6, backgroundColor: "#F3F4F6", fontWeight: 700, fontSize: 13 }}>
+                  ${packagingCostPerPack.toFixed(2)} 元
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.7 }}>
+              <div>整鍋原料成本：<strong>${totalBatchMaterialCost.toFixed(1)}</strong> 元</div>
+              <div>單包預估總成本：<strong>${costPerPack.toFixed(1)}</strong> 元</div>
+              <div>單包毛利：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（毛利率 <strong>{grossMarginPct.toFixed(1)}%</strong>）</div>
+            </div>
+          </div>
+
+          {/* 食材批次買入價與數量 */}
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 14, color: "#1E3A8A" }}>食材買入批次（例：牛肉 200g / NT$80）</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstRow = rows[0];
+                  const ing = ingredients.find((i) => i.id === firstRow?.ingredientId);
+                  const next: PurchaseBatch[] = [
+                    ...purchaseBatches,
+                    {
+                      id: "ing_" + Date.now(),
+                      name: ing?.name || "自訂食材",
+                      kind: "ingredient",
+                      linkedIngredientId: firstRow?.ingredientId,
+                      buyPrice: 80,
+                      buyQty: 200,
+                      unit: "g",
+                      usedPerBatchOrPack: firstRow?.weight || 100,
+                      extraPerServing: 0,
+                    },
+                  ];
+                  setPurchaseBatches(next);
+                  localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                }}
+                style={{ backgroundColor: "#2563EB", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700 }}
+              >
+                + 新增食材批次
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {ingredientBatches.map((b) => (
+                <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                    <select
+                      value={b.linkedIngredientId || ""}
+                      onChange={(e) => {
+                        const targetId = e.target.value;
+                        const targetIng = ingredients.find((i) => i.id === targetId);
+                        const next = purchaseBatches.map((item) =>
+                          item.id === b.id ? { ...item, linkedIngredientId: targetId, name: targetIng?.name || item.name } : item
+                        );
+                        setPurchaseBatches(next);
+                        localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }}
+                      style={{ flex: 1, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB" }}
+                    >
+                      {ingredients.map((i) => (
+                        <option key={i.id} value={i.id}>{i.name}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = purchaseBatches.filter((item) => item.id !== b.id);
+                        setPurchaseBatches(next);
+                        localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }}
+                      style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 8px", fontWeight: 700 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <label>買入金額 (NT$)
+                      <input type="number" value={b.buyPrice} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyPrice: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                    <label>買入重量 (g)
+                      <input type="number" value={b.buyQty} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyQty: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                  </div>
+                  <div style={{ marginTop: 4, color: "#4B5563" }}>
+                    單價：<strong>${getBatchUnitCost(b).toFixed(3)} / g</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 包材批次買入價、數量與每份額外用量 */}
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 14, color: "#1E3A8A" }}>包材買入批次與每份額外用量</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: PurchaseBatch[] = [
+                    ...purchaseBatches,
+                    { id: "pkg_" + Date.now(), name: "新包材", kind: "packaging", buyPrice: 100, buyQty: 100, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
+                  ];
+                  setPurchaseBatches(next);
+                  localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                }}
+                style={{ backgroundColor: "#059669", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700 }}
+              >
+                + 新增包材
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {packagingBatches.map((b) => (
+                <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                    <input
+                      type="text"
+                      value={b.name}
+                      onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, name: e.target.value } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }}
+                      style={{ flex: 1, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB" }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = purchaseBatches.filter((item) => item.id !== b.id);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }}
+                      style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 8px", fontWeight: 700 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <label>買入金額 (NT$)
+                      <input type="number" value={b.buyPrice} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyPrice: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                    <label>買入數量 (個)
+                      <input type="number" value={b.buyQty} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyQty: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                    <label>每包基礎用量 (個)
+                      <input type="number" step="0.5" value={b.usedPerBatchOrPack} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, usedPerBatchOrPack: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                    <label>每份額外多用 (個)
+                      <input type="number" step="0.5" value={b.extraPerServing} onChange={(e) => {
+                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, extraPerServing: parseFloat(e.target.value) || 0 } : item);
+                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                    </label>
+                  </div>
+                  <div style={{ marginTop: 4, color: "#4B5563" }}>
+                    單價：<strong>${getBatchUnitCost(b).toFixed(3)} / 個</strong>｜本包小計：<strong>${((Math.max(0, b.usedPerBatchOrPack) + Math.max(0, b.extraPerServing) * safeServings) * getBatchUnitCost(b)).toFixed(2)} 元</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>單包成本與毛利儀表板</h2>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
