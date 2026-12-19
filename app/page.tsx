@@ -286,7 +286,6 @@ function OfflineQrCodeSvg({ value, size = 56 }: { value: string; size?: number }
   );
 }
 
-
 async function compressImage(file: File, maxWidth = 1024, asPng = false): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -322,29 +321,16 @@ function formatTwNutrient(val: number, type: "cal" | "macro" | "trans" | "sodium
 }
 
 export default function FoodLabelMobileApp() {
-interface PurchaseBatch {
-    id: string;
-    name: string;
-    kind: "ingredient" | "packaging";
-    linkedIngredientId?: string;
-    buyPrice: number; // 買入總價 (NT$)
-    buyQty: number;   // 買入數量 (g / 個)
-    unit: "g" | "pcs";
-    usedPerBatchOrPack: number; // 整鍋用量(g) 或 每包/每份基礎用量(個)
-    extraPerServing: number;    // 每一份額外多用的包裝材料數量（如備用袋/襯紙）
-  }
-
-  const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "cost" | "compliance">("recipe");
-  const [purchaseBatches, setPurchaseBatches] = useState<PurchaseBatch[]>([
-    { id: "pkg_foil", name: "錫箔紙兜", kind: "packaging", buyPrice: 185, buyQty: 250, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
-    { id: "pkg_bag", name: "耐熱袋", kind: "packaging", buyPrice: 90, buyQty: 200, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
-  ]);
-  const [laborUtilityCostPerPack, setLaborUtilityCostPerPack] = useState<number>(18);
-  const [batchPacks, setBatchPacks] = useState<number>(20);
-  const [sellingPricePerPack, setSellingPricePerPack] = useState<number>(168);
+  const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "budget">("recipe");
   const [ingredients, setIngredients] = useState<IngredientItem[]>(DEFAULT_INGREDIENTS);
   const [tfdaLoading, setTfdaLoading] = useState(false);
   const [tfdaCount, setTfdaCount] = useState(0);
+
+  // ================= 簡單預算（免算人工水電）狀態 =================
+  const [unitPriceMap, setUnitPriceMap] = useState<Record<string, number>>({});
+  const [packagingCostPerPack, setPackagingCostPerPack] = useState<number>(8);
+  const [batchPacks, setBatchPacks] = useState<number>(1);
+  const [sellingPricePerPack, setSellingPricePerPack] = useState<number>(168);
 
   const [labelLayout, setLabelLayout] = useState<"split_compact" | "small_horizontal" | "vertical_standard">("split_compact");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
@@ -378,16 +364,32 @@ interface PurchaseBatch {
       if (savedLogo) setCompanyLogo(savedLogo);
     } catch {}
 
-try {
-      const savedBatches = localStorage.getItem("purchase_batches_v1");
-      if (savedBatches) {
-        const parsed = JSON.parse(savedBatches);
-        if (Array.isArray(parsed) && parsed.length > 0) setPurchaseBatches(parsed);
+    try {
+      const savedPrices = localStorage.getItem("simple_budget_prices_v1");
+      if (savedPrices) setUnitPriceMap(JSON.parse(savedPrices));
+    } catch {}
+
+    try {
+      const savedBudget = localStorage.getItem("simple_budget_meta_v1");
+      if (savedBudget) {
+        const meta = JSON.parse(savedBudget);
+        if (typeof meta.packagingCostPerPack === "number") setPackagingCostPerPack(meta.packagingCostPerPack);
+        if (typeof meta.batchPacks === "number" && meta.batchPacks > 0) setBatchPacks(meta.batchPacks);
+        if (typeof meta.sellingPricePerPack === "number") setSellingPricePerPack(meta.sellingPricePerPack);
       }
     } catch {}
 
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
   }, []);
+
+  const persistBudgetMeta = (pkg: number, packs: number, price: number) => {
+    try {
+      localStorage.setItem(
+        "simple_budget_meta_v1",
+        JSON.stringify({ packagingCostPerPack: pkg, batchPacks: packs, sellingPricePerPack: price })
+      );
+    } catch {}
+  };
 
   const handleUploadLogo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -423,19 +425,18 @@ try {
       if (!ctx) return;
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
 
-      // 若勾選「自動白底去背並轉純黑銳利化」，把相機拍到的灰色紙張底色變透明
       if (logoAutoClean) {
         const imgData = ctx.getImageData(0, 0, outW, outH);
         const d = imgData.data;
         for (let i = 0; i < d.length; i += 4) {
           const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
           if (lum > 185) {
-            d[i + 3] = 0; // 淺色紙張背景轉完全透明
+            d[i + 3] = 0;
           } else {
             d[i] = 0;
             d[i + 1] = 0;
             d[i + 2] = 0;
-            d[i + 3] = 255; // 深色線條轉純黑印刷色
+            d[i + 3] = 255;
           }
         }
         ctx.putImageData(imgData, 0, 0);
@@ -447,7 +448,6 @@ try {
       setLogoCropSrc(null);
     };
   };
-
 
   const handleRemoveLogo = () => {
     setCompanyLogo(null);
@@ -700,7 +700,7 @@ try {
       allergens: allergenInput.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
     };
 
-    const customOnly = ingredients.filter((i) => i.isCustom);
+    const customOnly = ingredients.filter((i) => i.isCustom && i.name !== finalItem.name);
     const updatedCustom = [finalItem, ...customOnly];
     localStorage.setItem("custom_ingredients_v1", JSON.stringify(updatedCustom));
     setIngredients((prev) => [...prev.filter((i) => !i.isCustom), ...updatedCustom]);
@@ -713,7 +713,7 @@ try {
 
   const [productTitle, setProductTitle] = useState("古早味紅燒牛腩調理包");
   const [cookingOilId, setCookingOilId] = useState<string>("soy_oil");
- const [actualCookedWeight, setActualCookedWeight] = useState<number | null>(500);
+  const [actualCookedWeight, setActualCookedWeight] = useState<number | null>(500);
   const [showSolidWeight, setShowSolidWeight] = useState<boolean>(true);
   const [servings, setServings] = useState<number>(1);
 
@@ -817,7 +817,7 @@ try {
     const ingredientListText = sortedIngredients.map((w) => w.name).join("、") || "無";
     const finalCookedWeight =
       actualCookedWeight !== null && actualCookedWeight > 0 ? actualCookedWeight : Math.max(10, preEvapCookedWeight);
- const autoEvapLoss = Math.max(0, preEvapCookedWeight - finalCookedWeight);
+    const autoEvapLoss = Math.max(0, preEvapCookedWeight - finalCookedWeight);
     const finalSolidWeight = Math.round(estimatedSolidWeight);
     const per100Factor = 100 / finalCookedWeight;
     const perServingFactor = 1 / (servings > 0 ? servings : 1);
@@ -863,74 +863,23 @@ try {
       estimatedTotalCookedWeight: preEvapCookedWeight,
       autoEvapLoss,
       finalCookedWeight,
-      finalSolidWeight: Math.round(estimatedSolidWeight),
+      finalSolidWeight,
       totalAbsorbedOilWeight: Math.round(totalAbsorbedOilWeight * 10) / 10,
     };
   };
 
-const labelResult = computeLabel();
+  const labelResult = computeLabel();
   const servingWeight = Math.round(labelResult.finalCookedWeight / (servings || 1));
 
-  const complianceChecks = [
-    {
-      id: "fat_sum",
-      title: "脂肪子項加總檢核",
-      rule: "飽和脂肪 + 反式脂肪 ≤ 總脂肪",
-      ok: labelResult.per100.sat + labelResult.per100.trans <= labelResult.per100.fat + 0.05,
-      detail: `飽和 ${labelResult.per100.sat.toFixed(1)}g + 反式 ${labelResult.per100.trans.toFixed(1)}g vs 總脂肪 ${labelResult.per100.fat.toFixed(1)}g`,
-    },
-    {
-      id: "kcal_diff",
-      title: "熱量換算一致性檢核",
-      rule: "與 4×蛋白 + 9×脂肪 + 4×碳水 落差 ≤ 20%",
-      ok: !labelResult.kcalWarn,
-      detail: labelResult.kcalWarn || "熱量與三大營養素換算值在合理範圍",
-    },
-    {
-      id: "sugar_carb",
-      title: "糖與碳水化合物邏輯檢核",
-      rule: "糖 ≤ 碳水化合物",
-      ok: labelResult.per100.sug <= labelResult.per100.carb + 0.05,
-      detail: `糖 ${labelResult.per100.sug.toFixed(1)}g vs 碳水 ${labelResult.per100.carb.toFixed(1)}g`,
-    },
-    {
-      id: "serving_weight",
-      title: "份量與淨重完整性檢核",
-      rule: "最終淨重 > 0 且份數 ≥ 1",
-      ok: labelResult.finalCookedWeight > 0 && servings >= 1,
-      detail: `淨重 ${labelResult.finalCookedWeight}g、含 ${servings} 份`,
-    },
-    {
-      id: "font_height",
-      title: "法定字高與版型提醒",
-      rule: "一般包裝字高 ≥ 2.00mm（<100cm² 適用橫式豁免）",
-      ok: labelLayout !== "small_horizontal" || labelResult.finalCookedWeight <= 300,
-      detail: labelLayout === "small_horizontal" ? "已切換小包裝橫式版型" : "標準/雙欄版型，列印前請確認字高",
-    },
-  ];
-  const anomalyCount = complianceChecks.filter((c) => !c.ok).length;
-
-const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.buyQty : 0);
-
-  const ingredientBatches = purchaseBatches.filter((b) => b.kind === "ingredient");
-  const packagingBatches = purchaseBatches.filter((b) => b.kind === "packaging");
-
-  const totalBatchMaterialCost = rows.reduce((sum, r) => {
-    const matched = ingredientBatches.find((b) => b.linkedIngredientId === r.ingredientId);
-    if (!matched) return sum;
-    return sum + r.weight * getBatchUnitCost(matched);
+  // ================= 簡單預算計算（免算人工水電） =================
+  const totalBatchIngredientCost = rows.reduce((sum, r) => {
+    const pricePerKg = unitPriceMap[r.ingredientId] ?? 0;
+    return sum + (r.weight / 1000) * pricePerKg;
   }, 0);
-
-  const safeServings = Math.max(1, servings);
-  const packagingCostPerPack = packagingBatches.reduce((sum, b) => {
-    const unitCost = getBatchUnitCost(b);
-    const totalQtyForPack = Math.max(0, b.usedPerBatchOrPack) + Math.max(0, b.extraPerServing) * safeServings;
-    return sum + totalQtyForPack * unitCost;
-  }, 0);
-
   const safePacks = Math.max(1, batchPacks);
-  const costPerPack = totalBatchMaterialCost / safePacks + packagingCostPerPack + laborUtilityCostPerPack;
-  const grossProfitPerPack = sellingPricePerPack - costPerPack;
+  const ingredientCostPerPack = totalBatchIngredientCost / safePacks;
+  const directCostPerPack = ingredientCostPerPack + Math.max(0, packagingCostPerPack);
+  const grossProfitPerPack = sellingPricePerPack - directCostPerPack;
   const grossMarginPct = sellingPricePerPack > 0 ? (grossProfitPerPack / sellingPricePerPack) * 100 : 0;
 
   const renderNutritionTable = (compact: boolean) => {
@@ -1004,7 +953,7 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
     );
   };
 
-    const renderCodeGraphic = (compact: boolean) => {
+  const renderCodeGraphic = (compact: boolean) => {
     if (codeType === "none") return null;
     if (codeType === "barcode") {
       return <Ean13BarcodeSvg value={barcodeValue} height={compact ? 24 : 36} width={compact ? 88 : 114} />;
@@ -1012,42 +961,47 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
     return <OfflineQrCodeSvg value={qrValue} size={compact ? 48 : 72} />;
   };
 
-
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", paddingBottom: 40 }}>
       <header style={{ backgroundColor: "#1E3A8A", color: "white", padding: 16, textAlign: "center" }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>台灣食安法食品標籤助手</h1>
-        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 失水吸油精算 ＋ 雙欄省空間標籤</p>
+        <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 失水吸油精算 ＋ 簡單預算</p>
       </header>
 
-<div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
-        {[
-          { id: "scan", label: "📷 拍照建檔" },
-          { id: "recipe", label: "🍲 配方標籤" },
-          { id: "cost", label: "💰 成本毛利" },
-          { id: "compliance", label: anomalyCount > 0 ? `🔴 檢核(${anomalyCount})` : "🚦 法規檢核" },
-        ].map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              style={{
-                padding: "12px 4px",
-                fontWeight: 700,
-                fontSize: 12,
-                border: "none",
-                borderBottom: isActive ? "3px solid #1E3A8A" : "none",
-                backgroundColor: isActive ? "#EFF6FF" : "white",
-                color: tab.id === "compliance" && anomalyCount > 0 ? "#DC2626" : isActive ? "#1E3A8A" : "#4B5563",
-                cursor: "pointer",
-              }}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+      <div style={{ display: "flex", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
+        <button
+          onClick={() => setActiveTab("scan")}
+          style={{
+            flex: 1, padding: "12px 6px", fontWeight: 700, fontSize: 12.5, border: "none",
+            borderBottom: activeTab === "scan" ? "3px solid #1E3A8A" : "none",
+            backgroundColor: activeTab === "scan" ? "#EFF6FF" : "white",
+            color: activeTab === "scan" ? "#1E3A8A" : "#4B5563",
+          }}
+        >
+          📷 1. 拍照建檔
+        </button>
+        <button
+          onClick={() => setActiveTab("recipe")}
+          style={{
+            flex: 1, padding: "12px 6px", fontWeight: 700, fontSize: 12.5, border: "none",
+            borderBottom: activeTab === "recipe" ? "3px solid #1E3A8A" : "none",
+            backgroundColor: activeTab === "recipe" ? "#EFF6FF" : "white",
+            color: activeTab === "recipe" ? "#1E3A8A" : "#4B5563",
+          }}
+        >
+          🍲 2. 配方標籤
+        </button>
+        <button
+          onClick={() => setActiveTab("budget")}
+          style={{
+            flex: 1, padding: "12px 6px", fontWeight: 700, fontSize: 12.5, border: "none",
+            borderBottom: activeTab === "budget" ? "3px solid #1E3A8A" : "none",
+            backgroundColor: activeTab === "budget" ? "#EFF6FF" : "white",
+            color: activeTab === "budget" ? "#1E3A8A" : "#4B5563",
+          }}
+        >
+          💰 3. 簡單預算
+        </button>
       </div>
 
       {/* ================= 畫面 1：多張照片 AI 拍照建檔 ================= */}
@@ -1160,27 +1114,9 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
         </div>
       )}
 
-{/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
+      {/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
       {activeTab === "recipe" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
-          <button
-            type="button"
-            onClick={() => setActiveTab("compliance")}
-            style={{
-              width: "100%",
-              padding: "8px 12px",
-              borderRadius: 8,
-              border: anomalyCount > 0 ? "1px solid #FCA5A5" : "1px solid #86EFAC",
-              backgroundColor: anomalyCount > 0 ? "#FEF2F2" : "#F0FDF4",
-              color: anomalyCount > 0 ? "#B91C1C" : "#166534",
-              fontSize: 12,
-              fontWeight: 700,
-              textAlign: "left",
-              cursor: "pointer",
-            }}
-          >
-            {anomalyCount > 0 ? `🔴 ${anomalyCount} 項異常，點此查看` : "🟢 合規"}
-          </button>
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <h2 style={{ margin: "0 0 12px", fontSize: 15, color: "#1E3A8A" }}>1. 產品規格與製程設定</h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -1196,123 +1132,23 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                     <option value="soy_oil">大豆沙拉油</option>
                     <option value="lard">精緻豬油</option>
                   </select>
-                        {/* ================= LOGO 拍攝裁剪彈窗 ================= */}
-      {logoCropSrc && (
-        <div
-          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.75)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
-        >
-          <div style={{ backgroundColor: "white", width: "100%", maxWidth: 440, borderRadius: 16, padding: 16, maxHeight: "90vh", overflowY: "auto" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <strong style={{ fontSize: 16, color: "#1E3A8A" }}>✂️ 裁剪公司 LOGO 範圍</strong>
-              <button onClick={() => setLogoCropSrc(null)} style={{ backgroundColor: "#F3F4F6", border: "none", borderRadius: 6, padding: "4px 10px", fontWeight: 700 }}>
-                取消
-              </button>
-            </div>
-
-           {/* 即時裁切框預覽（外框緊貼照片實際大小，綠框所見即所得零誤差） */}
-            <div style={{ width: "100%", backgroundColor: "#111827", borderRadius: 8, padding: 6, marginBottom: 12, textAlign: "center", boxSizing: "border-box" }}>
-              <div style={{ position: "relative", display: "inline-block", overflow: "hidden", verticalAlign: "top" }}>
-                <img src={logoCropSrc} alt="裁剪預覽" style={{ maxWidth: "100%", maxHeight: 240, width: "auto", height: "auto", display: "block" }} />
-                <div
-                  style={{
-                    position: "absolute",
-                    left: `${cropBox.left}%`,
-                    right: `${cropBox.right}%`,
-                    top: `${cropBox.top}%`,
-                    bottom: `${cropBox.bottom}%`,
-                    border: "2px solid #10B981",
-                    boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.58)",
-                    pointerEvents: "none",
-                  }}
-                />
-              </div>
-            </div>
-
-
-            {/* 四邊滑桿微調 */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12, marginBottom: 10 }}>
-              <div>
-                <label>左邊界：{cropBox.left}%</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={80 - cropBox.right}
-                  value={cropBox.left}
-                  onChange={(e) => setCropBox({ ...cropBox, left: Number(e.target.value) })}
-                  style={{ width: "100%" }}
-                />
-              </div>
-              <div>
-                <label>右邊界：{cropBox.right}%</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={80 - cropBox.left}
-                  value={cropBox.right}
-                  onChange={(e) => setCropBox({ ...cropBox, right: Number(e.target.value) })}
-                  style={{ width: "100%" }}
-                />
-              </div>
-              <div>
-                <label>上邊界：{cropBox.top}%</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={80 - cropBox.bottom}
-                  value={cropBox.top}
-                  onChange={(e) => setCropBox({ ...cropBox, top: Number(e.target.value) })}
-                  style={{ width: "100%" }}
-                />
-              </div>
-              <div>
-                <label>下邊界：{cropBox.bottom}%</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={80 - cropBox.top}
-                  value={cropBox.bottom}
-                  onChange={(e) => setCropBox({ ...cropBox, bottom: Number(e.target.value) })}
-                  style={{ width: "100%" }}
-                />
-              </div>
-            </div>
-
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 700, color: "#065F46", backgroundColor: "#ECFDF5", padding: "8px 10px", borderRadius: 8, marginBottom: 12, cursor: "pointer" }}>
-              <input type="checkbox" checked={logoAutoClean} onChange={(e) => setLogoAutoClean(e.target.checked)} />
-              自動白底去背並轉純黑銳利化（適合相機翻拍紙本/名片 LOGO）
-            </label>
-
-            <button
-              type="button"
-              onClick={handleConfirmLogoCrop}
-              style={{ width: "100%", backgroundColor: "#059669", color: "white", border: "none", borderRadius: 8, padding: 12, fontSize: 15, fontWeight: 700, cursor: "pointer" }}
-            >
-              ✅ 確認裁剪並套用 LOGO
-            </button>
-          </div>
-        </div>
-      )}
-
-               </div>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                </div>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>本包裝含份數</label>
                   <input type="number" value={servings} onChange={(e) => setServings(parseInt(e.target.value) || 1)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
                 </div>
-                <div>
-                  <label style={{ fontSize: 12, fontWeight: 700, color: "#1E3A8A" }}>煮熟後實際總淨重 (g)</label>
-                  <input
-                    type="number"
-                    value={actualCookedWeight ?? ""}
-                    placeholder={`自動估算 ${labelResult.estimatedTotalCookedWeight} g`}
-                    onChange={(e) => setActualCookedWeight(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
-                    style={{ width: "100%", padding: 8, borderRadius: 6, border: "1.5px solid #2563EB", backgroundColor: "#EFF6FF", fontWeight: 700, boxSizing: "border-box" }}
-                  />
-                </div>
               </div>
 
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, color: "#1E3A8A" }}>煮熟後實際總淨重 (g)</label>
+                <input
+                  type="number"
+                  value={actualCookedWeight ?? ""}
+                  placeholder={`自動估算 ${labelResult.estimatedTotalCookedWeight} g`}
+                  onChange={(e) => setActualCookedWeight(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
+                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1.5px solid #2563EB", backgroundColor: "#EFF6FF", fontWeight: 700, boxSizing: "border-box" }}
+                />
+              </div>
 
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 700, cursor: "pointer", marginTop: 4 }}>
                 <input type="checkbox" checked={showSolidWeight} onChange={(e) => setShowSolidWeight(e.target.checked)} style={{ width: 16, height: 16 }} />
@@ -1400,13 +1236,13 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
               })}
             </div>
 
-                       <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
+            <div style={{ marginTop: 12, padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, fontSize: 12, color: "#1E3A8A", lineHeight: 1.6 }}>
               <div><strong>📊 系統自動推算彙整：</strong></div>
               <div>• 總投入生重：{labelResult.totalRawWeight} g（含總吸油 +{labelResult.totalAbsorbedOilWeight} g）</div>
               <div>• 系統推算湯汁蒸發水分：<strong>{labelResult.autoEvapLoss} g</strong></div>
               <div>• 最終包裝總淨重：<strong>{labelResult.finalCookedWeight} g</strong> ｜ 預估固形物重：<strong>{labelResult.finalSolidWeight} g</strong></div>
             </div>
-       </div> 
+          </div>
 
           {/* 區塊 3：省空間貼紙樣式、公司 LOGO 與條碼設定 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
@@ -1449,7 +1285,6 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                   <input type="file" accept="image/*" onChange={handleUploadLogo} style={{ display: "none" }} />
                 </label>
               </div>
-
 
               {companyLogo ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1535,7 +1370,6 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
 
             {/* 標籤即時預覽區 */}
             <div style={{ border: "2px solid black", padding: 10, backgroundColor: "white", color: "black" }}>
-                            {/* 模式 A：雙欄緊湊貼紙（省空間：條碼在左、LOGO 靠右貼近營養標示格，100% 收在黑框內） */}
               {labelLayout === "split_compact" && (
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.05fr) minmax(0, 1fr)", gap: 6, alignItems: "stretch" }}>
                   <div style={{ fontSize: 10, lineHeight: 1.35, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0 }}>
@@ -1555,11 +1389,7 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
 
                     {(codeType !== "none" || companyLogo) && (
                       <div style={{ marginTop: 4, display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 4, width: "100%", minWidth: 0 }}>
-                        {codeType !== "none" && (
-                          <div style={{ flexShrink: 0 }}>
-                            {renderCodeGraphic(true)}
-                          </div>
-                        )}
+                        {codeType !== "none" && <div style={{ flexShrink: 0 }}>{renderCodeGraphic(true)}</div>}
                         {companyLogo && (
                           <div style={{ flex: 1, minWidth: 0, display: "flex", justifyContent: "flex-end", alignItems: "flex-end" }}>
                             <img
@@ -1576,16 +1406,11 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                 </div>
               )}
 
-
-
-              {/* 模式 B：小包裝橫式（表面積 < 100cm² 適用） */}
               {labelLayout === "small_horizontal" && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.4 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      {companyLogo && (
-                        <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight, width: "auto", objectFit: "contain" }} />
-                      )}
+                      {companyLogo && <img src={companyLogo} alt="公司 LOGO" style={{ height: logoHeight, width: "auto", objectFit: "contain" }} />}
                       <strong style={{ fontSize: 12 }}>{productTitle}</strong>
                     </div>
                     {codeType !== "none" && <div>{renderCodeGraphic(true)}</div>}
@@ -1611,7 +1436,6 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                 </div>
               )}
 
-              {/* 模式 C：標準直式單欄 */}
               {labelLayout === "vertical_standard" && (
                 <div style={{ fontSize: 12, lineHeight: 1.5 }}>
                   {companyLogo && (
@@ -1626,12 +1450,8 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                     {showSolidWeight && `（固形物：${labelResult.finalSolidWeight} 公克）`}
                   </div>
                   <div style={{ marginBottom: 8 }}><strong>過敏原資訊：</strong>{labelResult.allergensText}</div>
-
                   {renderNutritionTable(false)}
-
-                  {codeType !== "none" && (
-                    <div style={{ marginTop: 8, textAlign: "center" }}>{renderCodeGraphic(false)}</div>
-                  )}
+                  {codeType !== "none" && <div style={{ marginTop: 8, textAlign: "center" }}>{renderCodeGraphic(false)}</div>}
                 </div>
               )}
             </div>
@@ -1639,236 +1459,170 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
         </div>
       )}
 
-{/* ================= 畫面 3：成本與毛利率試算 ================= */}
-      {activeTab === "cost" && (
+      {/* ================= 畫面 3：簡單預算（免算人工水電） ================= */}
+      {activeTab === "budget" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>單包成本與毛利儀表板</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>人工水電分攤 (元/包)</label>
-                <input type="number" value={laborUtilityCostPerPack} onChange={(e) => setLaborUtilityCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-              </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>簡單預算總覽（免算人工水電）</h2>
+              <span style={{ fontSize: 11, backgroundColor: "#ECFDF5", color: "#065F46", padding: "3px 8px", borderRadius: 999, fontWeight: 700 }}>
+                僅計食材＋包材
+              </span>
+            </div>
+            <p style={{ margin: "0 0 12px", fontSize: 12, color: "#6B7280" }}>
+              適合店面現拿或前期快速試算底線；人工與水電預設不列入，避免填表卡關。
+            </p>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
               <div>
                 <label style={{ fontSize: 11, color: "#4B5563" }}>整鍋產出包數</label>
-                <input type="number" min={1} value={batchPacks} onChange={(e) => setBatchPacks(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                <input
+                  type="number"
+                  min={1}
+                  value={batchPacks}
+                  onChange={(e) => {
+                    const nextPacks = Math.max(1, parseInt(e.target.value, 10) || 1);
+                    setBatchPacks(nextPacks);
+                    persistBudgetMeta(packagingCostPerPack, nextPacks, sellingPricePerPack);
+                  }}
+                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                />
               </div>
               <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>建議售價 (元/包)</label>
-                <input type="number" value={sellingPricePerPack} onChange={(e) => setSellingPricePerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+                <label style={{ fontSize: 11, color: "#4B5563" }}>包材/貼紙 (元/包)</label>
+                <input
+                  type="number"
+                  value={packagingCostPerPack}
+                  onChange={(e) => {
+                    const nextPkg = Math.max(0, parseFloat(e.target.value) || 0);
+                    setPackagingCostPerPack(nextPkg);
+                    persistBudgetMeta(nextPkg, batchPacks, sellingPricePerPack);
+                  }}
+                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                />
               </div>
               <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>每包包材合計 (含額外)</label>
-                <div style={{ padding: 8, borderRadius: 6, backgroundColor: "#F3F4F6", fontWeight: 700, fontSize: 13 }}>
-                  ${packagingCostPerPack.toFixed(2)} 元
-                </div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>售價 (元/包)</label>
+                <input
+                  type="number"
+                  value={sellingPricePerPack}
+                  onChange={(e) => {
+                    const nextPrice = Math.max(0, parseFloat(e.target.value) || 0);
+                    setSellingPricePerPack(nextPrice);
+                    persistBudgetMeta(packagingCostPerPack, batchPacks, nextPrice);
+                  }}
+                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                />
               </div>
             </div>
 
-            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.7 }}>
-              <div>整鍋原料成本：<strong>${totalBatchMaterialCost.toFixed(1)}</strong> 元</div>
-              <div>單包預估總成本：<strong>${costPerPack.toFixed(1)}</strong> 元</div>
-              <div>單包毛利：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（毛利率 <strong>{grossMarginPct.toFixed(1)}%</strong>）</div>
+            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.75 }}>
+              <div>整鍋食材成本：<strong>${totalBatchIngredientCost.toFixed(1)}</strong> 元（單包 <strong>${ingredientCostPerPack.toFixed(1)}</strong> 元）</div>
+              <div>單包直接成本（未含人工水電）：<strong>${directCostPerPack.toFixed(1)}</strong> 元</div>
+              <div>
+                單包毛利空間：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（<strong>{grossMarginPct.toFixed(1)}%</strong>）
+              </div>
             </div>
           </div>
 
-          {/* 食材批次買入價與數量 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <h3 style={{ margin: 0, fontSize: 14, color: "#1E3A8A" }}>食材買入批次（例：牛肉 200g / NT$80）</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  const firstRow = rows[0];
-                  const ing = ingredients.find((i) => i.id === firstRow?.ingredientId);
-                  const next: PurchaseBatch[] = [
-                    ...purchaseBatches,
-                    {
-                      id: "ing_" + Date.now(),
-                      name: ing?.name || "自訂食材",
-                      kind: "ingredient",
-                      linkedIngredientId: firstRow?.ingredientId,
-                      buyPrice: 80,
-                      buyQty: 200,
-                      unit: "g",
-                      usedPerBatchOrPack: firstRow?.weight || 100,
-                      extraPerServing: 0,
-                    },
-                  ];
-                  setPurchaseBatches(next);
-                  localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                }}
-                style={{ backgroundColor: "#2563EB", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700 }}
-              >
-                + 新增食材批次
-              </button>
-            </div>
-
+            <h3 style={{ margin: "0 0 10px", fontSize: 14, color: "#1E3A8A" }}>配方食材單價（元 / 公斤，自動存本機）</h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {ingredientBatches.map((b) => (
-                <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                    <select
-                      value={b.linkedIngredientId || ""}
-                      onChange={(e) => {
-                        const targetId = e.target.value;
-                        const targetIng = ingredients.find((i) => i.id === targetId);
-                        const next = purchaseBatches.map((item) =>
-                          item.id === b.id ? { ...item, linkedIngredientId: targetId, name: targetIng?.name || item.name } : item
-                        );
-                        setPurchaseBatches(next);
-                        localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }}
-                      style={{ flex: 1, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB" }}
-                    >
-                      {ingredients.map((i) => (
-                        <option key={i.id} value={i.id}>{i.name}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = purchaseBatches.filter((item) => item.id !== b.id);
-                        setPurchaseBatches(next);
-                        localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }}
-                      style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 8px", fontWeight: 700 }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                    <label>買入金額 (NT$)
-                      <input type="number" value={b.buyPrice} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyPrice: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                    <label>買入重量 (g)
-                      <input type="number" value={b.buyQty} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyQty: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                  </div>
-                  <div style={{ marginTop: 4, color: "#4B5563" }}>
-                    單價：<strong>${getBatchUnitCost(b).toFixed(3)} / g</strong>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 包材批次買入價、數量與每份額外用量 */}
-          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <h3 style={{ margin: 0, fontSize: 14, color: "#1E3A8A" }}>包材買入批次與每份額外用量</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  const next: PurchaseBatch[] = [
-                    ...purchaseBatches,
-                    { id: "pkg_" + Date.now(), name: "新包材", kind: "packaging", buyPrice: 100, buyQty: 100, unit: "pcs", usedPerBatchOrPack: 1, extraPerServing: 0 },
-                  ];
-                  setPurchaseBatches(next);
-                  localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                }}
-                style={{ backgroundColor: "#059669", color: "white", border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 700 }}
-              >
-                + 新增包材
-              </button>
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {packagingBatches.map((b) => (
-                <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+              {rows.map((r) => {
+                const ing = ingredients.find((i) => i.id === r.ingredientId);
+                const pricePerKg = unitPriceMap[r.ingredientId] ?? 0;
+                const rowCost = (r.weight / 1000) * pricePerKg;
+                return (
+                  <div key={r.uid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 12.5 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {ing?.name || r.ingredientId} ({r.weight}g)
+                      </div>
+                      <div style={{ fontSize: 11, color: "#6B7280" }}>本鍋小計：${rowCost.toFixed(1)} 元</div>
+                    </div>
                     <input
-                      type="text"
-                      value={b.name}
+                      type="number"
+                      value={pricePerKg}
+                      placeholder="元/kg"
                       onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, name: e.target.value } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
+                        const next = { ...unitPriceMap, [r.ingredientId]: Math.max(0, parseFloat(e.target.value) || 0) };
+                        setUnitPriceMap(next);
+                        try {
+                          localStorage.setItem("simple_budget_prices_v1", JSON.stringify(next));
+                        } catch {}
                       }}
-                      style={{ flex: 1, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB" }}
+                      style={{ width: 92, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", textAlign: "right" }}
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = purchaseBatches.filter((item) => item.id !== b.id);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }}
-                      style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 6, padding: "0 8px", fontWeight: 700 }}
-                    >
-                      ✕
-                    </button>
                   </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                    <label>買入金額 (NT$)
-                      <input type="number" value={b.buyPrice} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyPrice: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                    <label>買入數量 (個)
-                      <input type="number" value={b.buyQty} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, buyQty: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                    <label>每包基礎用量 (個)
-                      <input type="number" step="0.5" value={b.usedPerBatchOrPack} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, usedPerBatchOrPack: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                    <label>每份額外多用 (個)
-                      <input type="number" step="0.5" value={b.extraPerServing} onChange={(e) => {
-                        const next = purchaseBatches.map((item) => item.id === b.id ? { ...item, extraPerServing: parseFloat(e.target.value) || 0 } : item);
-                        setPurchaseBatches(next); localStorage.setItem("purchase_batches_v1", JSON.stringify(next));
-                      }} style={{ width: "100%", padding: 5, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-                    </label>
-                  </div>
-                  <div style={{ marginTop: 4, color: "#4B5563" }}>
-                    單價：<strong>${getBatchUnitCost(b).toFixed(3)} / 個</strong>｜本包小計：<strong>${((Math.max(0, b.usedPerBatchOrPack) + Math.max(0, b.extraPerServing) * safeServings) * getBatchUnitCost(b)).toFixed(2)} 元</strong>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
-         
-      {/* ================= 畫面 4：紅綠燈法規檢核面板 ================= */}
-      {activeTab === "compliance" && (
-        <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>食安法紅綠燈防呆檢核</h2>
-              <span style={{ fontSize: 12, fontWeight: 700, color: anomalyCount > 0 ? "#DC2626" : "#15803D" }}>
-                {anomalyCount > 0 ? `🔴 ${anomalyCount} 項異常` : "🟢 全部合規"}
-              </span>
+
+      {/* ================= LOGO 拍攝裁剪彈窗 ================= */}
+      {logoCropSrc && (
+        <div
+          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.75)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+        >
+          <div style={{ backgroundColor: "white", width: "100%", maxWidth: 440, borderRadius: 16, padding: 16, maxHeight: "90vh", overflowY: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <strong style={{ fontSize: 16, color: "#1E3A8A" }}>✂️ 裁剪公司 LOGO 範圍</strong>
+              <button onClick={() => setLogoCropSrc(null)} style={{ backgroundColor: "#F3F4F6", border: "none", borderRadius: 6, padding: "4px 10px", fontWeight: 700 }}>
+                取消
+              </button>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {complianceChecks.map((item) => (
+            <div style={{ width: "100%", backgroundColor: "#111827", borderRadius: 8, padding: 6, marginBottom: 12, textAlign: "center", boxSizing: "border-box" }}>
+              <div style={{ position: "relative", display: "inline-block", overflow: "hidden", verticalAlign: "top" }}>
+                <img src={logoCropSrc} alt="裁剪預覽" style={{ maxWidth: "100%", maxHeight: 240, width: "auto", height: "auto", display: "block" }} />
                 <div
-                  key={item.id}
                   style={{
-                    padding: 12,
-                    borderRadius: 8,
-                    border: item.ok ? "1px solid #BBF7D0" : "1px solid #FECACA",
-                    backgroundColor: item.ok ? "#F0FDF4" : "#FEF2F2",
+                    position: "absolute",
+                    left: `${cropBox.left}%`,
+                    right: `${cropBox.right}%`,
+                    top: `${cropBox.top}%`,
+                    bottom: `${cropBox.bottom}%`,
+                    border: "2px solid #10B981",
+                    boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.58)",
+                    pointerEvents: "none",
                   }}
-                >
-                  <div style={{ fontWeight: 700, fontSize: 13, color: item.ok ? "#166534" : "#991B1B" }}>
-                    {item.ok ? "🟢" : "🔴"} {item.title}
-                  </div>
-                  <div style={{ fontSize: 12, color: "#374151", marginTop: 2 }}>標準：{item.rule}</div>
-                  <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>{item.detail}</div>
-                </div>
-              ))}
+                />
+              </div>
             </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12, marginBottom: 10 }}>
+              <div>
+                <label>左邊界：{cropBox.left}%</label>
+                <input type="range" min={0} max={80 - cropBox.right} value={cropBox.left} onChange={(e) => setCropBox({ ...cropBox, left: Number(e.target.value) })} style={{ width: "100%" }} />
+              </div>
+              <div>
+                <label>右邊界：{cropBox.right}%</label>
+                <input type="range" min={0} max={80 - cropBox.left} value={cropBox.right} onChange={(e) => setCropBox({ ...cropBox, right: Number(e.target.value) })} style={{ width: "100%" }} />
+              </div>
+              <div>
+                <label>上邊界：{cropBox.top}%</label>
+                <input type="range" min={0} max={80 - cropBox.bottom} value={cropBox.top} onChange={(e) => setCropBox({ ...cropBox, top: Number(e.target.value) })} style={{ width: "100%" }} />
+              </div>
+              <div>
+                <label>下邊界：{cropBox.bottom}%</label>
+                <input type="range" min={0} max={80 - cropBox.top} value={cropBox.bottom} onChange={(e) => setCropBox({ ...cropBox, bottom: Number(e.target.value) })} style={{ width: "100%" }} />
+              </div>
+            </div>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 700, color: "#065F46", backgroundColor: "#ECFDF5", padding: "8px 10px", borderRadius: 8, marginBottom: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={logoAutoClean} onChange={(e) => setLogoAutoClean(e.target.checked)} />
+              自動白底去背並轉純黑銳利化（適合相機翻拍紙本/名片 LOGO）
+            </label>
+
+            <button
+              type="button"
+              onClick={handleConfirmLogoCrop}
+              style={{ width: "100%", backgroundColor: "#059669", color: "white", border: "none", borderRadius: 8, padding: 12, fontSize: 15, fontWeight: 700, cursor: "pointer" }}
+            >
+              ✅ 確認裁剪並套用 LOGO
+            </button>
           </div>
         </div>
       )}
@@ -1956,7 +1710,7 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                 </button>
               ))}
 
-               {filteredCustom.length === 0 && filteredDefault.length === 0 && (
+              {filteredCustom.length === 0 && filteredDefault.length === 0 && (
                 <div style={{ textAlign: "center", padding: 20, color: "#6B7280", fontSize: 13 }}>
                   找不到符合「{searchKeyword}」的原料，可先至「AI 拍照建檔」新增
                 </div>
