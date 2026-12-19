@@ -1838,64 +1838,7 @@ export default function FoodLabelMobileApp() {
       style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
     />
   </div>
-</div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包額外 +{b.buyUnit}</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={b.extraQtyPerPack}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, extraQtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>損耗係數 (%)</label>
-                        <input
-                          type="number"
-                          value={b.lossRatePct}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, lossRatePct: Math.max(0, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                    </div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包額外 +{b.buyUnit}</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={b.extraQtyPerPack}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, extraQtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>損耗係數 (%)</label>
-                        <input
-                          type="number"
-                          value={b.lossRatePct}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, lossRatePct: Math.max(0, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1.8fr 0.9fr 0.9fr 1fr auto", gap: 6, alignItems: "end" }}>
@@ -1952,8 +1895,7 @@ export default function FoodLabelMobileApp() {
                       buyQty: newPkgQty,
                       buyUnit: newPkgUnit,
                       qtyPerPack: newPkgQtyPerPack,
-                      extraQtyPerPack: 0,
-                      lossRatePct: 0,
+                     
                     },
                   ]);
                   setNewPkgName("");
