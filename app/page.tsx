@@ -2012,7 +2012,7 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
                 </button>
               ))}
 
-              {filteredCustom.length === 0 && filteredDefault.length === 0 && (
+               {filteredCustom.length === 0 && filteredDefault.length === 0 && (
                 <div style={{ textAlign: "center", padding: 20, color: "#6B7280", fontSize: 13 }}>
                   找不到符合「{searchKeyword}」的原料，可先至「AI 拍照建檔」新增
                 </div>
