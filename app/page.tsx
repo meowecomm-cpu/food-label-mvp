@@ -322,7 +322,12 @@ function formatTwNutrient(val: number, type: "cal" | "macro" | "trans" | "sodium
 }
 
 export default function FoodLabelMobileApp() {
-  const [activeTab, setActiveTab] = useState<"scan" | "recipe">("recipe");
+  const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "cost" | "compliance">("recipe");
+  const [unitPriceMap, setUnitPriceMap] = useState<Record<string, number>>({});
+  const [packagingCostPerPack, setPackagingCostPerPack] = useState<number>(12);
+  const [laborUtilityCostPerPack, setLaborUtilityCostPerPack] = useState<number>(18);
+  const [batchPacks, setBatchPacks] = useState<number>(20);
+  const [sellingPricePerPack, setSellingPricePerPack] = useState<number>(168);
   const [ingredients, setIngredients] = useState<IngredientItem[]>(DEFAULT_INGREDIENTS);
   const [tfdaLoading, setTfdaLoading] = useState(false);
   const [tfdaCount, setTfdaCount] = useState(0);
@@ -357,6 +362,11 @@ export default function FoodLabelMobileApp() {
     try {
       const savedLogo = localStorage.getItem("company_logo_v1");
       if (savedLogo) setCompanyLogo(savedLogo);
+    } catch {}
+
+    try {
+      const savedPrices = localStorage.getItem("ingredient_unit_prices_v1");
+      if (savedPrices) setUnitPriceMap(JSON.parse(savedPrices));
     } catch {}
 
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
@@ -841,8 +851,59 @@ export default function FoodLabelMobileApp() {
     };
   };
 
-  const labelResult = computeLabel();
+const labelResult = computeLabel();
   const servingWeight = Math.round(labelResult.finalCookedWeight / (servings || 1));
+
+  const complianceChecks = [
+    {
+      id: "fat_sum",
+      title: "脂肪子項加總檢核",
+      rule: "飽和脂肪 + 反式脂肪 ≤ 總脂肪",
+      ok: labelResult.per100.sat + labelResult.per100.trans <= labelResult.per100.fat + 0.05,
+      detail: `飽和 ${labelResult.per100.sat.toFixed(1)}g + 反式 ${labelResult.per100.trans.toFixed(1)}g vs 總脂肪 ${labelResult.per100.fat.toFixed(1)}g`,
+    },
+    {
+      id: "kcal_diff",
+      title: "熱量換算一致性檢核",
+      rule: "與 4×蛋白 + 9×脂肪 + 4×碳水 落差 ≤ 20%",
+      ok: !labelResult.kcalWarn,
+      detail: labelResult.kcalWarn || "熱量與三大營養素換算值在合理範圍",
+    },
+    {
+      id: "sugar_carb",
+      title: "糖與碳水化合物邏輯檢核",
+      rule: "糖 ≤ 碳水化合物",
+      ok: labelResult.per100.sug <= labelResult.per100.carb + 0.05,
+      detail: `糖 ${labelResult.per100.sug.toFixed(1)}g vs 碳水 ${labelResult.per100.carb.toFixed(1)}g`,
+    },
+    {
+      id: "serving_weight",
+      title: "份量與淨重完整性檢核",
+      rule: "最終淨重 > 0 且份數 ≥ 1",
+      ok: labelResult.finalCookedWeight > 0 && servings >= 1,
+      detail: `淨重 ${labelResult.finalCookedWeight}g、含 ${servings} 份`,
+    },
+    {
+      id: "font_height",
+      title: "法定字高與版型提醒",
+      rule: "一般包裝字高 ≥ 2.00mm（<100cm² 適用橫式豁免）",
+      ok: labelLayout !== "small_horizontal" || labelResult.finalCookedWeight <= 300,
+      detail: labelLayout === "small_horizontal" ? "已切換小包裝橫式版型" : "標準/雙欄版型，列印前請確認字高",
+    },
+  ];
+  const anomalyCount = complianceChecks.filter((c) => !c.ok).length;
+
+  const totalRawCost = rows.reduce((sum, r) => {
+    const unitPricePerKg = unitPriceMap[r.ingredientId] ?? 0;
+    return sum + (r.weight / 1000) * unitPricePerKg;
+  }, 0);
+  const oilUnitPricePerKg = unitPriceMap[cookingOilId] ?? 0;
+  const totalOilCost = (labelResult.totalAbsorbedOilWeight / 1000) * oilUnitPricePerKg;
+  const totalBatchMaterialCost = totalRawCost + totalOilCost;
+  const safePacks = Math.max(1, batchPacks);
+  const costPerPack = totalBatchMaterialCost / safePacks + packagingCostPerPack + laborUtilityCostPerPack;
+  const grossProfitPerPack = sellingPricePerPack - costPerPack;
+  const grossMarginPct = sellingPricePerPack > 0 ? (grossProfitPerPack / sellingPricePerPack) * 100 : 0;
 
   const renderNutritionTable = (compact: boolean) => {
     const padCell = compact ? "1px 3px" : "2px 6px";
@@ -931,29 +992,34 @@ export default function FoodLabelMobileApp() {
         <p style={{ margin: "4px 0 0", fontSize: 12, opacity: 0.85 }}>多圖 AI 拍照建檔 ＋ 失水吸油精算 ＋ 雙欄省空間標籤</p>
       </header>
 
-      <div style={{ display: "flex", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
-        <button
-          onClick={() => setActiveTab("scan")}
-          style={{
-            flex: 1, padding: "14px 8px", fontWeight: 700, fontSize: 14, border: "none",
-            borderBottom: activeTab === "scan" ? "3px solid #1E3A8A" : "none",
-            backgroundColor: activeTab === "scan" ? "#EFF6FF" : "white",
-            color: activeTab === "scan" ? "#1E3A8A" : "#4B5563",
-          }}
-        >
-          📷 1. AI 拍照建檔調味料
-        </button>
-        <button
-          onClick={() => setActiveTab("recipe")}
-          style={{
-            flex: 1, padding: "14px 8px", fontWeight: 700, fontSize: 14, border: "none",
-            borderBottom: activeTab === "recipe" ? "3px solid #1E3A8A" : "none",
-            backgroundColor: activeTab === "recipe" ? "#EFF6FF" : "white",
-            color: activeTab === "recipe" ? "#1E3A8A" : "#4B5563",
-          }}
-        >
-          🍲 2. 調理包計算與標籤
-        </button>
+<div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", backgroundColor: "white", borderBottom: "1px solid #E5E7EB" }}>
+        {[
+          { id: "scan", label: "📷 拍照建檔" },
+          { id: "recipe", label: "🍲 配方標籤" },
+          { id: "cost", label: "💰 成本毛利" },
+          { id: "compliance", label: anomalyCount > 0 ? `🔴 檢核(${anomalyCount})` : "🚦 法規檢核" },
+        ].map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as typeof activeTab)}
+              style={{
+                padding: "12px 4px",
+                fontWeight: 700,
+                fontSize: 12,
+                border: "none",
+                borderBottom: isActive ? "3px solid #1E3A8A" : "none",
+                backgroundColor: isActive ? "#EFF6FF" : "white",
+                color: tab.id === "compliance" && anomalyCount > 0 ? "#DC2626" : isActive ? "#1E3A8A" : "#4B5563",
+                cursor: "pointer",
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* ================= 畫面 1：多張照片 AI 拍照建檔 ================= */}
@@ -1066,9 +1132,27 @@ export default function FoodLabelMobileApp() {
         </div>
       )}
 
-      {/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
+{/* ================= 畫面 2：調理包計算與標籤預覽 ================= */}
       {activeTab === "recipe" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
+          <button
+            type="button"
+            onClick={() => setActiveTab("compliance")}
+            style={{
+              width: "100%",
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: anomalyCount > 0 ? "1px solid #FCA5A5" : "1px solid #86EFAC",
+              backgroundColor: anomalyCount > 0 ? "#FEF2F2" : "#F0FDF4",
+              color: anomalyCount > 0 ? "#B91C1C" : "#166534",
+              fontSize: 12,
+              fontWeight: 700,
+              textAlign: "left",
+              cursor: "pointer",
+            }}
+          >
+            {anomalyCount > 0 ? `🔴 ${anomalyCount} 項異常，點此查看` : "🟢 合規"}
+          </button>
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
             <h2 style={{ margin: "0 0 12px", fontSize: 15, color: "#1E3A8A" }}>1. 產品規格與製程設定</h2>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -1522,6 +1606,100 @@ export default function FoodLabelMobileApp() {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= 畫面 3：成本與毛利率試算 ================= */}
+      {activeTab === "cost" && (
+        <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>單包成本與毛利儀表板</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>包材與貼紙 (元/包)</label>
+                <input type="number" value={packagingCostPerPack} onChange={(e) => setPackagingCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>人工水電分攤 (元/包)</label>
+                <input type="number" value={laborUtilityCostPerPack} onChange={(e) => setLaborUtilityCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>整鍋產出包數</label>
+                <input type="number" min={1} value={batchPacks} onChange={(e) => setBatchPacks(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ fontSize: 11, color: "#4B5563" }}>建議售價 (元/包)</label>
+                <input type="number" value={sellingPricePerPack} onChange={(e) => setSellingPricePerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
+              </div>
+            </div>
+
+            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.7 }}>
+              <div>整鍋原料成本：<strong>${totalBatchMaterialCost.toFixed(1)}</strong> 元（含吸油 ${totalOilCost.toFixed(1)} 元）</div>
+              <div>單包預估總成本：<strong>${costPerPack.toFixed(1)}</strong> 元</div>
+              <div>單包毛利：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（毛利率 <strong>{grossMarginPct.toFixed(1)}%</strong>）</div>
+            </div>
+          </div>
+
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <h3 style={{ margin: "0 0 10px", fontSize: 14, color: "#1E3A8A" }}>原料採購單價設定（元/kg，自動存本機）</h3>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {rows.map((r) => {
+                const ing = ingredients.find((i) => i.id === r.ingredientId);
+                const price = unitPriceMap[r.ingredientId] ?? 0;
+                return (
+                  <div key={r.uid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 13 }}>
+                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {ing?.name || r.ingredientId} ({r.weight}g)
+                    </span>
+                    <input
+                      type="number"
+                      value={price}
+                      onChange={(e) => {
+                        const next = { ...unitPriceMap, [r.ingredientId]: parseFloat(e.target.value) || 0 };
+                        setUnitPriceMap(next);
+                        localStorage.setItem("ingredient_unit_prices_v1", JSON.stringify(next));
+                      }}
+                      style={{ width: 96, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", textAlign: "right" }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= 畫面 4：紅綠燈法規檢核面板 ================= */}
+      {activeTab === "compliance" && (
+        <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>食安法紅綠燈防呆檢核</h2>
+              <span style={{ fontSize: 12, fontWeight: 700, color: anomalyCount > 0 ? "#DC2626" : "#15803D" }}>
+                {anomalyCount > 0 ? `🔴 ${anomalyCount} 項異常` : "🟢 全部合規"}
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {complianceChecks.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    border: item.ok ? "1px solid #BBF7D0" : "1px solid #FECACA",
+                    backgroundColor: item.ok ? "#F0FDF4" : "#FEF2F2",
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 13, color: item.ok ? "#166534" : "#991B1B" }}>
+                    {item.ok ? "🟢" : "🔴"} {item.title}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#374151", marginTop: 2 }}>標準：{item.rule}</div>
+                  <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>{item.detail}</div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
