@@ -1838,63 +1838,7 @@ const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.bu
           </div>
         </div>
       )}
-          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h2 style={{ margin: "0 0 10px", fontSize: 15, color: "#1E3A8A" }}>單包成本與毛利儀表板</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>包材與貼紙 (元/包)</label>
-                <input type="number" value={packagingCostPerPack} onChange={(e) => setPackagingCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-              </div>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>人工水電分攤 (元/包)</label>
-                <input type="number" value={laborUtilityCostPerPack} onChange={(e) => setLaborUtilityCostPerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-              </div>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>整鍋產出包數</label>
-                <input type="number" min={1} value={batchPacks} onChange={(e) => setBatchPacks(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-              </div>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>建議售價 (元/包)</label>
-                <input type="number" value={sellingPricePerPack} onChange={(e) => setSellingPricePerPack(parseFloat(e.target.value) || 0)} style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }} />
-              </div>
-            </div>
-
-            <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.7 }}>
-              <div>整鍋原料成本：<strong>${totalBatchMaterialCost.toFixed(1)}</strong> 元（含吸油 ${totalOilCost.toFixed(1)} 元）</div>
-              <div>單包預估總成本：<strong>${costPerPack.toFixed(1)}</strong> 元</div>
-              <div>單包毛利：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（毛利率 <strong>{grossMarginPct.toFixed(1)}%</strong>）</div>
-            </div>
-          </div>
-
-          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h3 style={{ margin: "0 0 10px", fontSize: 14, color: "#1E3A8A" }}>原料採購單價設定（元/kg，自動存本機）</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {rows.map((r) => {
-                const ing = ingredients.find((i) => i.id === r.ingredientId);
-                const price = unitPriceMap[r.ingredientId] ?? 0;
-                return (
-                  <div key={r.uid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 13 }}>
-                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {ing?.name || r.ingredientId} ({r.weight}g)
-                    </span>
-                    <input
-                      type="number"
-                      value={price}
-                      onChange={(e) => {
-                        const next = { ...unitPriceMap, [r.ingredientId]: parseFloat(e.target.value) || 0 };
-                        setUnitPriceMap(next);
-                        localStorage.setItem("ingredient_unit_prices_v1", JSON.stringify(next));
-                      }}
-                      style={{ width: 96, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", textAlign: "right" }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
+         
       {/* ================= 畫面 4：紅綠燈法規檢核面板 ================= */}
       {activeTab === "compliance" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
