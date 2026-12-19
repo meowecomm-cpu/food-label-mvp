@@ -382,7 +382,7 @@ export default function FoodLabelMobileApp() {
   const [newPkgPrice, setNewPkgPrice] = useState<number>(100);
   const [newPkgQty, setNewPkgQty] = useState<number>(100);
   const [newPkgUnit, setNewPkgUnit] = useState<"個" | "捲" | "g" | "kg">("個");
-  const [newPkgExtra, setNewPkgExtra] = useState<number>(0);
+  const [newPkgQtyPerPack, setNewPkgQtyPerPack] = useState<number>(1);
 
   const [labelLayout, setLabelLayout] = useState<"split_compact" | "small_horizontal" | "vertical_standard">("split_compact");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
@@ -1019,11 +1019,7 @@ export default function FoodLabelMobileApp() {
 
   // ================= 簡單預算計算（批次採購單價模型，免算人工水電） =================
   const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.buyQty : 0);
-  const getEffectiveQtyPerPack = (b: PurchaseBatch) => {
-    const base = Math.max(0, b.qtyPerPack) + Math.max(0, b.extraQtyPerPack);
-    const lossFactor = 1 + Math.max(0, b.lossRatePct) / 100;
-    return base * lossFactor;
-  };
+  const getEffectiveQtyPerPack = (b: PurchaseBatch) => Math.max(0, b.qtyPerPack);
   const getBatchCostPerPack = (b: PurchaseBatch) => getEffectiveQtyPerPack(b) * getBatchUnitCost(b);
 
   const ingredientBatches = purchaseBatches.filter((b) => b.kind === "ingredient");
@@ -1789,7 +1785,7 @@ export default function FoodLabelMobileApp() {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                       <strong style={{ fontSize: 13, color: "#111827" }}>{b.name}</strong>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span style={{ color: "#065F46", fontWeight: 700 }}>
+<span style={{ color: "#065F46", fontWeight: 700 }}>
                           ${unitCost.toFixed(2)}/{b.buyUnit}｜用量 {(b.qtyPerPack + b.extraQtyPerPack).toFixed(1)}{b.buyUnit}｜單包 ${costPerPack.toFixed(2)}
                         </span>
                         <button
@@ -1856,6 +1852,33 @@ export default function FoodLabelMobileApp() {
                         />
                       </div>
                     </div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包額外 +{b.buyUnit}</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={b.extraQtyPerPack}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, extraQtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>損耗係數 (%)</label>
+                        <input
+                          type="number"
+                          value={b.lossRatePct}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, lossRatePct: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 );
               })}
@@ -1891,12 +1914,13 @@ export default function FoodLabelMobileApp() {
                 />
               </div>
               <div>
-                <label style={{ fontSize: 10.5, color: "#6B7280" }}>每份多用</label>
+<div>
+                <label style={{ fontSize: 10.5, color: "#6B7280" }}>每份用量</label>
                 <input
                   type="number"
                   step="0.5"
-                  value={newPkgExtra}
-                  onChange={(e) => setNewPkgExtra(Math.max(0, parseFloat(e.target.value) || 0))}
+                  value={newPkgQtyPerPack}
+                  onChange={(e) => setNewPkgQtyPerPack(Math.max(0, parseFloat(e.target.value) || 0))}
                   style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box", fontSize: 12 }}
                 />
               </div>
@@ -1913,13 +1937,13 @@ export default function FoodLabelMobileApp() {
                       buyPrice: newPkgPrice,
                       buyQty: newPkgQty,
                       buyUnit: newPkgUnit,
-                      qtyPerPack: 1,
-                      extraQtyPerPack: newPkgExtra,
+                      qtyPerPack: newPkgQtyPerPack,
+                      extraQtyPerPack: 0,
                       lossRatePct: 0,
                     },
                   ]);
                   setNewPkgName("");
-                  setNewPkgExtra(0);
+                  setNewPkgQtyPerPack(1);
                 }}
                 style={{ backgroundColor: "#059669", color: "white", border: "none", borderRadius: 6, padding: "7px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
               >
