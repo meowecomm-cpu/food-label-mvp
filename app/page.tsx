@@ -1797,34 +1797,48 @@ export default function FoodLabelMobileApp() {
                         </button>
                       </div>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
-                      <div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入價 (NT$)</label>
-                        <input
-                          type="number"
-                          value={b.buyPrice}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyPrice: Math.max(0, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入量 ({b.buyUnit})</label>
-                        <input
-                          type="number"
-                          value={b.buyQty}
-                          onChange={(e) =>
-                            persistBatches(
-                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyQty: Math.max(0.01, parseFloat(e.target.value) || 0) } : x))
-                            )
-                          }
-                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                        />
-                      </div>
-                      <div>
+<div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+  <div>
+    <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入價 (NT$)</label>
+    <input
+      type="number"
+      value={b.buyPrice}
+      onChange={(e) =>
+        persistBatches(
+          purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyPrice: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+        )
+      }
+      style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+    />
+  </div>
+  <div>
+    <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入量 ({b.buyUnit})</label>
+    <input
+      type="number"
+      value={b.buyQty}
+      onChange={(e) =>
+        persistBatches(
+          purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyQty: Math.max(0.01, parseFloat(e.target.value) || 0) } : x))
+        )
+      }
+      style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+    />
+  </div>
+  <div>
+    <label style={{ fontSize: 10.5, color: "#6B7280" }}>每份用量 ({b.buyUnit})</label>
+    <input
+      type="number"
+      step="0.5"
+      value={b.qtyPerPack}
+      onChange={(e) =>
+        persistBatches(
+          purchaseBatches.map((x) => (x.id === b.id ? { ...x, qtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+        )
+      }
+      style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+    />
+  </div>
+</div>
                         <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包額外 +{b.buyUnit}</label>
                         <input
                           type="number"
