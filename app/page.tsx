@@ -326,11 +326,62 @@ export default function FoodLabelMobileApp() {
   const [tfdaLoading, setTfdaLoading] = useState(false);
   const [tfdaCount, setTfdaCount] = useState(0);
 
-  // ================= 簡單預算（免算人工水電）狀態 =================
-  const [unitPriceMap, setUnitPriceMap] = useState<Record<string, number>>({});
-  const [packagingCostPerPack, setPackagingCostPerPack] = useState<number>(8);
+  // ================= 批次採購單價模型（簡單預算：僅計食材＋包材） =================
+  interface PurchaseBatch {
+    id: string;
+    kind: "ingredient" | "packaging";
+    name: string;
+    linkedIngredientId?: string;
+    buyPrice: number;
+    buyQty: number;
+    buyUnit: "g" | "kg" | "個" | "捲";
+    qtyPerPack: number;
+    extraQtyPerPack: number;
+    lossRatePct: number;
+  }
+
+  const [purchaseBatches, setPurchaseBatches] = useState<PurchaseBatch[]>([
+    {
+      id: "batch_beef",
+      kind: "ingredient",
+      name: "牛肋條",
+      linkedIngredientId: "beef_rib",
+      buyPrice: 80,
+      buyQty: 200,
+      buyUnit: "g",
+      qtyPerPack: 180,
+      extraQtyPerPack: 0,
+      lossRatePct: 0,
+    },
+    {
+      id: "batch_foil",
+      kind: "packaging",
+      name: "錫箔紙兜",
+      buyPrice: 185,
+      buyQty: 250,
+      buyUnit: "個",
+      qtyPerPack: 1,
+      extraQtyPerPack: 0,
+      lossRatePct: 0,
+    },
+    {
+      id: "batch_bag",
+      kind: "packaging",
+      name: "耐熱袋",
+      buyPrice: 90,
+      buyQty: 200,
+      buyUnit: "個",
+      qtyPerPack: 1,
+      extraQtyPerPack: 0,
+      lossRatePct: 0,
+    },
+  ]);
   const [batchPacks, setBatchPacks] = useState<number>(1);
   const [sellingPricePerPack, setSellingPricePerPack] = useState<number>(168);
+  const [newPkgName, setNewPkgName] = useState<string>("");
+  const [newPkgPrice, setNewPkgPrice] = useState<number>(100);
+  const [newPkgQty, setNewPkgQty] = useState<number>(100);
+  const [newPkgUnit, setNewPkgUnit] = useState<"個" | "捲" | "g" | "kg">("個");
 
   const [labelLayout, setLabelLayout] = useState<"split_compact" | "small_horizontal" | "vertical_standard">("split_compact");
   const [companyLogo, setCompanyLogo] = useState<string | null>(null);
@@ -365,15 +416,17 @@ export default function FoodLabelMobileApp() {
     } catch {}
 
     try {
-      const savedPrices = localStorage.getItem("simple_budget_prices_v1");
-      if (savedPrices) setUnitPriceMap(JSON.parse(savedPrices));
+      const savedBatches = localStorage.getItem("simple_budget_batches_v1");
+      if (savedBatches) {
+        const parsed = JSON.parse(savedBatches);
+        if (Array.isArray(parsed) && parsed.length > 0) setPurchaseBatches(parsed);
+      }
     } catch {}
 
     try {
       const savedBudget = localStorage.getItem("simple_budget_meta_v1");
       if (savedBudget) {
         const meta = JSON.parse(savedBudget);
-        if (typeof meta.packagingCostPerPack === "number") setPackagingCostPerPack(meta.packagingCostPerPack);
         if (typeof meta.batchPacks === "number" && meta.batchPacks > 0) setBatchPacks(meta.batchPacks);
         if (typeof meta.sellingPricePerPack === "number") setSellingPricePerPack(meta.sellingPricePerPack);
       }
@@ -382,11 +435,18 @@ export default function FoodLabelMobileApp() {
     setIngredients([...DEFAULT_INGREDIENTS, ...customList, ...tfdaList]);
   }, []);
 
-  const persistBudgetMeta = (pkg: number, packs: number, price: number) => {
+  const persistBatches = (next: PurchaseBatch[]) => {
+    setPurchaseBatches(next);
+    try {
+      localStorage.setItem("simple_budget_batches_v1", JSON.stringify(next));
+    } catch {}
+  };
+
+  const persistBudgetMeta = (packs: number, price: number) => {
     try {
       localStorage.setItem(
         "simple_budget_meta_v1",
-        JSON.stringify({ packagingCostPerPack: pkg, batchPacks: packs, sellingPricePerPack: price })
+        JSON.stringify({ batchPacks: packs, sellingPricePerPack: price })
       );
     } catch {}
   };
@@ -956,14 +1016,23 @@ export default function FoodLabelMobileApp() {
   ];
   const anomalyCount = complianceChecks.filter((c) => !c.ok).length;
 
-  // ================= 簡單預算計算（免算人工水電） =================
-  const totalBatchIngredientCost = rows.reduce((sum, r) => {
-    const pricePerKg = unitPriceMap[r.ingredientId] ?? 0;
-    return sum + (r.weight / 1000) * pricePerKg;
-  }, 0);
+  // ================= 簡單預算計算（批次採購單價模型，免算人工水電） =================
+  const getBatchUnitCost = (b: PurchaseBatch) => (b.buyQty > 0 ? b.buyPrice / b.buyQty : 0);
+  const getEffectiveQtyPerPack = (b: PurchaseBatch) => {
+    const base = Math.max(0, b.qtyPerPack) + Math.max(0, b.extraQtyPerPack);
+    const lossFactor = 1 + Math.max(0, b.lossRatePct) / 100;
+    return base * lossFactor;
+  };
+  const getBatchCostPerPack = (b: PurchaseBatch) => getEffectiveQtyPerPack(b) * getBatchUnitCost(b);
+
+  const ingredientBatches = purchaseBatches.filter((b) => b.kind === "ingredient");
+  const packagingBatches = purchaseBatches.filter((b) => b.kind === "packaging");
+
   const safePacks = Math.max(1, batchPacks);
-  const ingredientCostPerPack = totalBatchIngredientCost / safePacks;
-  const directCostPerPack = ingredientCostPerPack + Math.max(0, packagingCostPerPack);
+  const ingredientCostPerPack = ingredientBatches.reduce((sum, b) => sum + getBatchCostPerPack(b), 0);
+  const packagingCostPerPack = packagingBatches.reduce((sum, b) => sum + getBatchCostPerPack(b), 0);
+  const totalBatchIngredientCost = ingredientCostPerPack * safePacks;
+  const directCostPerPack = ingredientCostPerPack + packagingCostPerPack;
   const grossProfitPerPack = sellingPricePerPack - directCostPerPack;
   const grossMarginPct = sellingPricePerPack > 0 ? (grossProfitPerPack / sellingPricePerPack) * 100 : 0;
 
@@ -1555,7 +1624,7 @@ export default function FoodLabelMobileApp() {
         </div>
       )}
 
-      {/* ================= 畫面 3：簡單預算（免算人工水電） ================= */}
+      {/* ================= 畫面 3：簡單預算（批次採購單價模型，免算人工水電） ================= */}
       {activeTab === "budget" && (
         <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
@@ -1566,10 +1635,10 @@ export default function FoodLabelMobileApp() {
               </span>
             </div>
             <p style={{ margin: "0 0 12px", fontSize: 12, color: "#6B7280" }}>
-              適合店面現拿或前期快速試算底線；人工與水電預設不列入，避免填表卡關。
+              適合店面現拿或前期快速試算底線；人工與水電預設不列入，支援批次買入價/數量與每包額外耗材。
             </p>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <div>
                 <label style={{ fontSize: 11, color: "#4B5563" }}>整鍋產出包數</label>
                 <input
@@ -1579,20 +1648,7 @@ export default function FoodLabelMobileApp() {
                   onChange={(e) => {
                     const nextPacks = Math.max(1, parseInt(e.target.value, 10) || 1);
                     setBatchPacks(nextPacks);
-                    persistBudgetMeta(packagingCostPerPack, nextPacks, sellingPricePerPack);
-                  }}
-                  style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: 11, color: "#4B5563" }}>包材/貼紙 (元/包)</label>
-                <input
-                  type="number"
-                  value={packagingCostPerPack}
-                  onChange={(e) => {
-                    const nextPkg = Math.max(0, parseFloat(e.target.value) || 0);
-                    setPackagingCostPerPack(nextPkg);
-                    persistBudgetMeta(nextPkg, batchPacks, sellingPricePerPack);
+                    persistBudgetMeta(nextPacks, sellingPricePerPack);
                   }}
                   style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
                 />
@@ -1605,7 +1661,7 @@ export default function FoodLabelMobileApp() {
                   onChange={(e) => {
                     const nextPrice = Math.max(0, parseFloat(e.target.value) || 0);
                     setSellingPricePerPack(nextPrice);
-                    persistBudgetMeta(packagingCostPerPack, batchPacks, nextPrice);
+                    persistBudgetMeta(batchPacks, nextPrice);
                   }}
                   style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
                 />
@@ -1614,44 +1670,245 @@ export default function FoodLabelMobileApp() {
 
             <div style={{ marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: "#EFF6FF", fontSize: 13, color: "#1E3A8A", lineHeight: 1.75 }}>
               <div>整鍋食材成本：<strong>${totalBatchIngredientCost.toFixed(1)}</strong> 元（單包 <strong>${ingredientCostPerPack.toFixed(1)}</strong> 元）</div>
-              <div>單包直接成本（未含人工水電）：<strong>${directCostPerPack.toFixed(1)}</strong> 元</div>
+              <div>單包包材成本：<strong>${packagingCostPerPack.toFixed(2)}</strong> 元</div>
+              <div>單包直接成本（未含人工水電）：<strong>${directCostPerPack.toFixed(2)}</strong> 元</div>
               <div>
                 單包毛利空間：<strong>${grossProfitPerPack.toFixed(1)}</strong> 元（<strong>{grossMarginPct.toFixed(1)}%</strong>）
               </div>
             </div>
           </div>
 
+          {/* 食材批次採購 */}
           <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-            <h3 style={{ margin: "0 0 10px", fontSize: 14, color: "#1E3A8A" }}>配方食材單價（元 / 公斤，自動存本機）</h3>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {rows.map((r) => {
-                const ing = ingredients.find((i) => i.id === r.ingredientId);
-                const pricePerKg = unitPriceMap[r.ingredientId] ?? 0;
-                const rowCost = (r.weight / 1000) * pricePerKg;
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 14, color: "#1E3A8A" }}>🥩 食材批次採購單價</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const synced: PurchaseBatch[] = rows.map((r) => {
+                    const existing = ingredientBatches.find((b) => b.linkedIngredientId === r.ingredientId);
+                    const ing = ingredients.find((i) => i.id === r.ingredientId);
+                    if (existing) {
+                      return { ...existing, name: ing?.name || existing.name, qtyPerPack: r.weight };
+                    }
+                    return {
+                      id: `batch_${r.ingredientId}_${Date.now()}`,
+                      kind: "ingredient",
+                      name: ing?.name || r.ingredientId,
+                      linkedIngredientId: r.ingredientId,
+                      buyPrice: 0,
+                      buyQty: 1000,
+                      buyUnit: "g",
+                      qtyPerPack: r.weight,
+                      extraQtyPerPack: 0,
+                      lossRatePct: 0,
+                    };
+                  });
+                  persistBatches([...synced, ...packagingBatches]);
+                }}
+                style={{ backgroundColor: "#EFF6FF", color: "#1D4ED8", border: "1px solid #93C5FD", borderRadius: 6, padding: "4px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+              >
+                ↻ 同步配方食材
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {ingredientBatches.map((b) => {
+                const unitCost = getBatchUnitCost(b);
+                const costPerPack = getBatchCostPerPack(b);
                 return (
-                  <div key={r.uid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 12.5 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {ing?.name || r.ingredientId} ({r.weight}g)
-                      </div>
-                      <div style={{ fontSize: 11, color: "#6B7280" }}>本鍋小計：${rowCost.toFixed(1)} 元</div>
+                  <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <strong style={{ fontSize: 13, color: "#111827" }}>{b.name}</strong>
+                      <span style={{ color: "#1E3A8A", fontWeight: 700 }}>
+                        單價 ${unitCost.toFixed(3)}/{b.buyUnit}｜單包 ${costPerPack.toFixed(2)}
+                      </span>
                     </div>
-                    <input
-                      type="number"
-                      value={pricePerKg}
-                      placeholder="元/kg"
-                      onChange={(e) => {
-                        const next = { ...unitPriceMap, [r.ingredientId]: Math.max(0, parseFloat(e.target.value) || 0) };
-                        setUnitPriceMap(next);
-                        try {
-                          localStorage.setItem("simple_budget_prices_v1", JSON.stringify(next));
-                        } catch {}
-                      }}
-                      style={{ width: 92, padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", textAlign: "right" }}
-                    />
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入總價 (NT$)</label>
+                        <input
+                          type="number"
+                          value={b.buyPrice}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyPrice: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入數量 ({b.buyUnit})</label>
+                        <input
+                          type="number"
+                          value={b.buyQty}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyQty: Math.max(0.01, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包用量 ({b.buyUnit})</label>
+                        <input
+                          type="number"
+                          value={b.qtyPerPack}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, qtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* 包材批次採購（含每包額外用量與損耗係數） */}
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <h3 style={{ margin: "0 0 10px", fontSize: 14, color: "#1E3A8A" }}>📦 包材批次採購（支援額外用量／損耗）</h3>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
+              {packagingBatches.map((b) => {
+                const unitCost = getBatchUnitCost(b);
+                const costPerPack = getBatchCostPerPack(b);
+                return (
+                  <div key={b.id} style={{ padding: 10, borderRadius: 8, border: "1px solid #E5E7EB", backgroundColor: "#F9FAFB", fontSize: 12 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <strong style={{ fontSize: 13, color: "#111827" }}>{b.name}</strong>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ color: "#065F46", fontWeight: 700 }}>
+                          ${unitCost.toFixed(2)}/{b.buyUnit}｜單包 ${costPerPack.toFixed(2)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => persistBatches(purchaseBatches.filter((x) => x.id !== b.id))}
+                          style={{ backgroundColor: "#FEE2E2", color: "#DC2626", border: "none", borderRadius: 4, padding: "2px 6px", fontSize: 11, fontWeight: 700 }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入價 (NT$)</label>
+                        <input
+                          type="number"
+                          value={b.buyPrice}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyPrice: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入量 ({b.buyUnit})</label>
+                        <input
+                          type="number"
+                          value={b.buyQty}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, buyQty: Math.max(0.01, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>每包額外 +{b.buyUnit}</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          value={b.extraQtyPerPack}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, extraQtyPerPack: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: 10.5, color: "#6B7280" }}>損耗係數 (%)</label>
+                        <input
+                          type="number"
+                          value={b.lossRatePct}
+                          onChange={(e) =>
+                            persistBatches(
+                              purchaseBatches.map((x) => (x.id === b.id ? { ...x, lossRatePct: Math.max(0, parseFloat(e.target.value) || 0) } : x))
+                            )
+                          }
+                          style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box" }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr auto", gap: 6, alignItems: "end" }}>
+              <div>
+                <label style={{ fontSize: 10.5, color: "#6B7280" }}>新增包材名稱</label>
+                <input
+                  type="text"
+                  value={newPkgName}
+                  onChange={(e) => setNewPkgName(e.target.value)}
+                  placeholder="例：封口貼紙"
+                  style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box", fontSize: 12 }}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 10.5, color: "#6B7280" }}>買入價</label>
+                <input
+                  type="number"
+                  value={newPkgPrice}
+                  onChange={(e) => setNewPkgPrice(Math.max(0, parseFloat(e.target.value) || 0))}
+                  style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box", fontSize: 12 }}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 10.5, color: "#6B7280" }}>數量</label>
+                <input
+                  type="number"
+                  value={newPkgQty}
+                  onChange={(e) => setNewPkgQty(Math.max(1, parseFloat(e.target.value) || 1))}
+                  style={{ width: "100%", padding: 6, borderRadius: 6, border: "1px solid #D1D5DB", boxSizing: "border-box", fontSize: 12 }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newPkgName.trim()) return;
+                  persistBatches([
+                    ...purchaseBatches,
+                    {
+                      id: `pkg_${Date.now()}`,
+                      kind: "packaging",
+                      name: newPkgName.trim(),
+                      buyPrice: newPkgPrice,
+                      buyQty: newPkgQty,
+                      buyUnit: newPkgUnit,
+                      qtyPerPack: 1,
+                      extraQtyPerPack: 0,
+                      lossRatePct: 0,
+                    },
+                  ]);
+                  setNewPkgName("");
+                }}
+                style={{ backgroundColor: "#059669", color: "white", border: "none", borderRadius: 6, padding: "7px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+              >
+                + 加入
+              </button>
             </div>
           </div>
         </div>
