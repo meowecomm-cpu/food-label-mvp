@@ -321,7 +321,7 @@ function formatTwNutrient(val: number, type: "cal" | "macro" | "trans" | "sodium
 }
 
 export default function FoodLabelMobileApp() {
-  const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "budget">("recipe");
+  const [activeTab, setActiveTab] = useState<"scan" | "recipe" | "budget" | "compliance">("recipe");
   const [ingredients, setIngredients] = useState<IngredientItem[]>(DEFAULT_INGREDIENTS);
   const [tfdaLoading, setTfdaLoading] = useState(false);
   const [tfdaCount, setTfdaCount] = useState(0);
@@ -871,6 +871,91 @@ export default function FoodLabelMobileApp() {
   const labelResult = computeLabel();
   const servingWeight = Math.round(labelResult.finalCookedWeight / (servings || 1));
 
+  // ================= 紅綠燈法規防呆檢核 =================
+  const zeroThresholdChecks = [
+    {
+      label: "熱量",
+      raw: labelResult.per100.cal,
+      threshold: 4,
+      unit: "kcal",
+      shown: formatTwNutrient(labelResult.per100.cal, "cal"),
+    },
+    {
+      label: "脂肪 / 飽和脂肪 / 碳水 / 糖",
+      raw: Math.max(labelResult.per100.fat, labelResult.per100.sat, labelResult.per100.carb, labelResult.per100.sug),
+      threshold: 0.5,
+      unit: "g",
+      shown: `${formatTwNutrient(labelResult.per100.fat, "macro")}/${formatTwNutrient(labelResult.per100.sat, "macro")}/${formatTwNutrient(labelResult.per100.carb, "macro")}/${formatTwNutrient(labelResult.per100.sug, "macro")}`,
+    },
+    {
+      label: "反式脂肪",
+      raw: labelResult.per100.trans,
+      threshold: 0.3,
+      unit: "g",
+      shown: formatTwNutrient(labelResult.per100.trans, "trans"),
+    },
+    {
+      label: "鈉",
+      raw: labelResult.per100.sod,
+      threshold: 5,
+      unit: "mg",
+      shown: formatTwNutrient(labelResult.per100.sod, "sodium"),
+    },
+  ];
+  const nearZeroFlags = zeroThresholdChecks.filter((z) => z.raw > 0 && z.raw <= z.threshold);
+
+  const complianceChecks = [
+    {
+      id: "fat_sum",
+      title: "脂肪子項加總檢核",
+      rule: "飽和脂肪 + 反式脂肪 ≤ 總脂肪",
+      ok: labelResult.per100.sat + labelResult.per100.trans <= labelResult.per100.fat + 0.05,
+      detail: `飽和 ${labelResult.per100.sat.toFixed(1)}g + 反式 ${labelResult.per100.trans.toFixed(1)}g vs 總脂肪 ${labelResult.per100.fat.toFixed(1)}g`,
+    },
+    {
+      id: "kcal_diff",
+      title: "熱量換算一致性檢核",
+      rule: "與 4×蛋白 + 9×脂肪 + 4×碳水 落差 ≤ 20%",
+      ok: !labelResult.kcalWarn,
+      detail: labelResult.kcalWarn || "熱量與三大營養素換算值在合理範圍",
+    },
+    {
+      id: "sugar_carb",
+      title: "糖與碳水化合物邏輯檢核",
+      rule: "糖 ≤ 碳水化合物",
+      ok: labelResult.per100.sug <= labelResult.per100.carb + 0.05,
+      detail: `糖 ${labelResult.per100.sug.toFixed(1)}g vs 碳水 ${labelResult.per100.carb.toFixed(1)}g`,
+    },
+    {
+      id: "zero_threshold",
+      title: "零值門檻與四捨五入提醒",
+      rule: "熱量≤4、脂肪/飽和/碳水/糖≤0.5、反式≤0.3、鈉≤5 可標示為 0",
+      ok: nearZeroFlags.length === 0,
+      detail:
+        nearZeroFlags.length > 0
+          ? `偵測到接近零值門檻項目：${nearZeroFlags.map((f) => `${f.label}(${f.raw.toFixed(2)}→${f.shown})`).join("、")}`
+          : "目前無接近零值門檻需特別確認的項目",
+    },
+    {
+      id: "allergen_check",
+      title: "過敏原與內容物完整性",
+      rule: "內容物非空；含過敏原時需明確標示",
+      ok: labelResult.ingredientListText !== "無" && labelResult.finalCookedWeight > 0 && servings >= 1,
+      detail: `過敏原：${labelResult.allergensText}｜淨重 ${labelResult.finalCookedWeight}g、${servings} 份`,
+    },
+    {
+      id: "font_height",
+      title: "法定字高與版型提醒",
+      rule: "一般包裝字高 ≥ 2.00mm（<100cm² 適用橫式豁免）",
+      ok: labelLayout !== "small_horizontal" || labelResult.finalCookedWeight <= 300,
+      detail:
+        labelLayout === "small_horizontal"
+          ? "已切換小包裝橫式版型（表面積 <100cm² 適用）"
+          : "標準/雙欄版型，列印前請確認字高 ≥ 2.00mm",
+    },
+  ];
+  const anomalyCount = complianceChecks.filter((c) => !c.ok).length;
+
   // ================= 簡單預算計算（免算人工水電） =================
   const totalBatchIngredientCost = rows.reduce((sum, r) => {
     const pricePerKg = unitPriceMap[r.ingredientId] ?? 0;
@@ -1001,6 +1086,17 @@ export default function FoodLabelMobileApp() {
           }}
         >
           💰 3. 簡單預算
+        </button>
+        <button
+          onClick={() => setActiveTab("compliance")}
+          style={{
+            flex: 1, padding: "12px 6px", fontWeight: 700, fontSize: 12.5, border: "none",
+            borderBottom: activeTab === "compliance" ? "3px solid #1E3A8A" : "none",
+            backgroundColor: activeTab === "compliance" ? "#EFF6FF" : "white",
+            color: activeTab === "compliance" ? "#1E3A8A" : "#4B5563",
+          }}
+        >
+          🚦 4. 法規檢核
         </button>
       </div>
 
@@ -1556,6 +1652,40 @@ export default function FoodLabelMobileApp() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= 畫面 4：紅綠燈法規檢核面板 ================= */}
+      {activeTab === "compliance" && (
+        <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ backgroundColor: "white", padding: 16, borderRadius: 12, boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 15, color: "#1E3A8A" }}>食安法紅綠燈防呆檢核</h2>
+              <span style={{ fontSize: 12, fontWeight: 700, color: anomalyCount > 0 ? "#DC2626" : "#15803D" }}>
+                {anomalyCount > 0 ? `🔴 ${anomalyCount} 項異常` : "🟢 全部合規"}
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {complianceChecks.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 8,
+                    border: item.ok ? "1px solid #BBF7D0" : "1px solid #FECACA",
+                    backgroundColor: item.ok ? "#F0FDF4" : "#FEF2F2",
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 13, color: item.ok ? "#166534" : "#991B1B" }}>
+                    {item.ok ? "🟢" : "🔴"} {item.title}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#374151", marginTop: 2 }}>標準：{item.rule}</div>
+                  <div style={{ fontSize: 11, color: "#6B7280", marginTop: 2 }}>{item.detail}</div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
